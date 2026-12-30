@@ -13,14 +13,14 @@ predicates as the corresponding Lean 4 kernel checker prior to emitting Lean sou
 
 from __future__ import annotations
 
+import argparse
 import functools
 import json
 import math
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path("f:/dev/agentic-math")
-SQPACK_ROOT = Path("f:/dev/sqpack")
+REPO_ROOT = Path(__file__).resolve().parents[3]
 WITNESS_DIR = REPO_ROOT / "squares" / "upper" / "witnesses"
 CASES_DIR = REPO_ROOT / "squares" / "lean" / "Squares" / "Cases"
 
@@ -129,9 +129,10 @@ def lift_qalpha_quarter(val: float) -> tuple[int, int, int, int]:
 
 
 def write_if_changed(path: Path, content: str) -> None:
-    if path.exists() and path.read_text(encoding="utf-8") == content:
+    if path.exists() and path.read_bytes() == content.encode("utf-8"):
         return
-    path.write_text(content, encoding="utf-8")
+    with path.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
 
 
 def fmt_int(n: int) -> str:
@@ -242,33 +243,15 @@ def verify_interval_packing(
     return True, pair_checks
 
 
-def build_n536() -> None:
-    src = SQPACK_ROOT / "upper_exp" / "candidates" / "n_536.json"
+def build_n536(src: Path | None = None) -> None:
+    src = src or (WITNESS_DIR / "n536.json")
     with src.open("r", encoding="utf-8") as f:
         raw = json.load(f)
 
-    Lnum = 2365659870130244613
-    Lden = 100000000000000000
+    Lnum = int(raw.get("side_num", 2365659870130244613))
+    Lden = int(raw.get("side_den", 100000000000000000))
     assert raw["n"] == 536
-    assert raw["L"] == "23.65659870130244613"
     assert len(raw["squares"]) == 536
-
-    # Save clean-schema witness JSON
-    WITNESS_DIR.mkdir(parents=True, exist_ok=True)
-    witness_out = WITNESS_DIR / "n536.json"
-    clean_witness: dict[str, Any] = {
-        "n": 536,
-        "side_num": Lnum,
-        "side_den": Lden,
-        "side_decimal": "23.65659870130244613",
-        "squares": [
-            {"cx": sq["cx"], "cy": sq["cy"], "theta": sq["theta"]}
-            for sq in raw["squares"]
-        ],
-    }
-    with witness_out.open("w", encoding="utf-8") as f:
-        json.dump(clean_witness, f, indent=2)
-        f.write("\n")
 
     D = 10**13
     interval_squares: list[tuple[int, int, int, int, int, int]] = []
@@ -432,8 +415,8 @@ def pretty_sqrt2_side(La: int, Lb: int) -> str:
     return f"(({La} : ℝ) + {Lb} * Real.sqrt 2) / 4"
 
 
-def build_sqrt2_case(n: int) -> None:
-    src = SQPACK_ROOT / "upper_exp" / "scripts" / "seeds" / f"n_{n:03d}.json"
+def build_sqrt2_case(n: int, seeds_dir: Path) -> None:
+    src = seeds_dir / f"n_{n:03d}.json"
     with src.open("r", encoding="utf-8") as f:
         raw = json.load(f)
     assert len(raw["squares"]) == n
@@ -583,8 +566,8 @@ def verify_qalpha_packing(
     return True, pair_checks
 
 
-def build_qalpha_case(n: int) -> None:
-    src = SQPACK_ROOT / "upper_exp" / "scripts" / "seeds" / f"n_{n:03d}.json"
+def build_qalpha_case(n: int, seeds_dir: Path) -> None:
+    src = seeds_dir / f"n_{n:03d}.json"
     with src.open("r", encoding="utf-8") as f:
         raw = json.load(f)
     assert len(raw["squares"]) == n
@@ -691,13 +674,31 @@ Imports all 15 formally verified upper-bound cases:
 
 
 def main() -> None:
-    build_n536()
-    for n in QALPHA_CASES:
-        build_qalpha_case(n)
-    for n in SQRT2_CASES:
-        build_sqrt2_case(n)
+    parser = argparse.ArgumentParser(
+        description="Verify and emit Lean 4 upper-bound square-packing case files."
+    )
+    parser.add_argument(
+        "--n536-witness",
+        type=Path,
+        default=WITNESS_DIR / "n536.json",
+        help="Path to the n = 536 float64 seed witness JSON (default: squares/upper/witnesses/n536.json).",
+    )
+    parser.add_argument(
+        "--seeds-dir",
+        type=Path,
+        default=None,
+        help="Optional directory containing float64 seed JSONs `n_XXX.json` to regenerate the 14 algebraic cases.",
+    )
+    args = parser.parse_args()
+
+    build_n536(args.n536_witness)
+    if args.seeds_dir is not None:
+        for n in QALPHA_CASES:
+            build_qalpha_case(n, args.seeds_dir)
+        for n in SQRT2_CASES:
+            build_sqrt2_case(n, args.seeds_dir)
     build_upper_all()
-    print("All 15 Lean case files and UpperAll.lean emitted successfully.")
+    print("Lean upper-bound emission completed successfully.")
 
 
 if __name__ == "__main__":
