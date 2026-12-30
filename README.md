@@ -1,14 +1,30 @@
 # agentic-math
 
-A place to play around with solving math problems with agents.
+Centralized repository of publishable mathematical results, formal Lean 4 proofs, and independently verified computational certificates produced with AI agents.
 
+## Directory of Findings
 
-## Projects
+### Square Packing ([`squares/`](squares/))
 
-- [`graphs/`](graphs/) — Work on open problems in algebraic graph theory, including:
-  - **Moore-57** — Existence of a Moore graph of degree 57 and girth 5 (3,250 vertices).
-  - **Conway-99** — Existence of Conway's 99-graph, a strongly regular graph with parameters $(99, 14, 1, 2)$.
-- [`squares/`](squares/) — Work on square packing problems
+Minimum side length $s(n)$ of a square containing $n$ interior-disjoint unit squares.
+
+| Result | Bound | Verification | Links |
+|---|---|---|---|
+| **$n = 536$ upper bound** | $s(536) \le 23.65659870130244613$ (`-2.555e-4` vs prior verified UB $18 + 4\sqrt{2}$) | Lean 4 kernel (`by decide`, zero `sorry`/`native_decide`) | [`squares/upper/`](squares/upper/), [`N536.lean`](squares/lean/Squares/Cases/N536.lean) |
+| **14 exact algebraic upper bounds** | Zero-padding exact bounds in $\mathbb{Q}(\sqrt{1+\sqrt{2}})$ (`n = 54, 178`) and $\mathbb{Q}(\sqrt{2})$ (`n = 101, 122, 124, 145, 148, 173, 197, 200, 226, 290, 291, 294`) | Lean 4 kernel (`by decide`, zero `sorry`/`native_decide`) | [`squares/upper/`](squares/upper/), [`UpperAll.lean`](squares/lean/Squares/Cases/UpperAll.lean) |
+
+### Algebraic Graph Theory ([`graphs/`](graphs/))
+
+Open problems in algebraic graph theory (**Moore-57**, **Conway-99**, and related Steiner/strongly-regular graph search-space reductions).
+
+- *In progress — see [`graphs/README.md`](graphs/README.md).*
+
+## Repository Layout
+
+- [`squares/`](squares/) — Square-packing Lean 4 library, Rust verifiers, witnesses, and certificates.
+  - [`squares/lean/`](squares/lean/) — Lean 4 (`v4.37.0`) formalization library and case proofs.
+  - [`squares/upper/`](squares/upper/) — Upper-bound witnesses, scripts, and summary tables.
+- [`graphs/`](graphs/) — Moore-57, Conway-99, and Steiner-system reductions.
 
 ## License
 
