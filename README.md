@@ -34,6 +34,7 @@ Formal Lean 4 search-space reductions for **Moore-57**, **Conway-99**, and **Ste
 - [`graphs/`](graphs/) — Algebraic graph theory Lean 4 formalizations.
   - [`graphs/lean/`](graphs/lean/) — Lean 4 (`v4.37.0`) search-space reduction proofs.
 
-## License
+## Attributions & License
 
-Licensed under the [Apache License, Version 2.0](LICENSE).
+- Licensed under the [Apache License, Version 2.0](LICENSE).
+- Upstream attributions (including CC BY 4.0 frontier credits for [The Squares Project](https://github.com/jlevy/squares), original packing discoverers, method credits, and AI-assistance disclosure) are documented in [`ATTRIBUTIONS.md`](ATTRIBUTIONS.md).

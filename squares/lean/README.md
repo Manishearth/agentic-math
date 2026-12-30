@@ -5,13 +5,16 @@ Kernel-only Lean 4 formal proofs for unit-square-in-a-square packing bounds $s(n
 - **Toolchain:** `leanprover/lean4:v4.37.0` + `mathlib4`
 - **Verification discipline:** Zero `sorry`, zero `native_decide`, zero custom axioms, zero `unsafe`/`implemented_by`/`extern`. All computational proofs reduce directly inside Lean's kernel via `by decide` and depend only on `[propext, Classical.choice, Quot.sound]`.
 
-## Building
+## Building & Axiom Check
 
 ```bash
 cd squares/lean
 lake exe cache get
-lake build Squares
+lake build Squares Squares.Verify
+lake env lean Squares/Verify.lean
 ```
+
+`Squares/Verify.lean` runs `#print axioms` on all 15 `packing_n*` upper-bound theorems and both lower-bound soundness theorems (`selectorMeasure_no_packing_lt` and `markCover_no_packing_of_cores`).
 
 ## Module Map
 
@@ -24,5 +27,6 @@ lake build Squares
 - **Lower-bound soundness (`Squares/Lower/`):**
   - [`Selector.lean`](Squares/Lower/Selector.lean) — Directional-selector lower-bound soundness (`claims_disjoint_of_closed_disjoint` via Hahn–Banach, `exists_strictly_tilted_closed_disjoint`, $D_4$ fundamental-domain reduction, and master counting theorem `selectorMeasure_no_packing_lt` backing `n = 57`).
   - [`MarkCover.lean`](Squares/Lower/MarkCover.lean) — Mark-cover C4-Voronoi reduction (`BinTree`, pure-`Int` strip-cover verifier `checkStripCoverRange_sound`, $D_4$ symmetry verifier `checkSymPerm_sound`, subset-subsumption verifier `checkSubsetsRange_sound`, and master theorem `markCover_no_packing_of_cores`).
-- **Verified upper-bound theorems (`Squares/Cases/`):**
+- **Verified upper-bound theorems (`Squares/Cases/`) & Audit:**
   - [`UpperAll.lean`](Squares/Cases/UpperAll.lean) — Aggregates all 15 upper-bound case theorems (`N536`, `N54`, `N178`, and 12 exact $\mathbb{Q}(\sqrt{2})$ cases). See [`../upper/README.md`](../upper/README.md) for the full table.
+  - [`Verify.lean`](Squares/Verify.lean) — `#print axioms` audit for every top-level theorem.

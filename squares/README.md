@@ -4,10 +4,11 @@ Verified upper and lower bounds for the unit-square-in-a-square packing problem:
 
 ## Directory
 
-- [`lean/`](lean/) — Kernel-only Lean 4 (`v4.37.0`) formalizations (zero `sorry`, zero `native_decide`, standard axioms only).
+- [`lean/`](lean/) — Kernel-only Lean 4 (`v4.37.0`) formalizations (zero `sorry`, zero `native_decide`, standard axioms only; audit via [`Squares/Verify.lean`](lean/Squares/Verify.lean)).
 - [`upper/`](upper/) — Upper-bound packing witnesses, emitter script, and table of all 15 Lean-verified upper bounds.
 - [`lower/`](lower/) — Independently verified lower-bound witnesses and certificates.
 - [`rust/`](rust/) — Zero-trust exact-arithmetic Rust verifiers and provers.
+- [`../ATTRIBUTIONS.md`](../ATTRIBUTIONS.md) — Upstream attributions (CC BY 4.0 frontier credits, original packing discoverers, method credits, and AI-assistance disclosure).
 
 ## Findings Summary
 
