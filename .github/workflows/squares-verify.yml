@@ -1,0 +1,36 @@
+name: Verify Square-Packing Certificates
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'squares/lower/n57/**'
+      - 'squares/rust/selector-verify/**'
+      - '.github/workflows/squares-verify.yml'
+  pull_request:
+    paths:
+      - 'squares/lower/n57/**'
+      - 'squares/rust/selector-verify/**'
+      - '.github/workflows/squares-verify.yml'
+  workflow_dispatch:
+
+jobs:
+  verify-n57:
+    name: Verify s(57) >= 2027/256 (exact Rust selector-verify)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify SHA256SUMS integrity
+        run: sha256sum -c squares/lower/n57/SHA256SUMS
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run selector-verify unit & negative soundness tests
+        working-directory: squares/rust/selector-verify
+        run: cargo test --release
+
+      - name: Run full exact 3D B&B verification of n = 57
+        working-directory: squares/rust/selector-verify
+        run: cargo run --release -- verify ../../lower/n57/witness.json
