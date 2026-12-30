@@ -8,9 +8,20 @@ Formal Lean 4 search-space reductions for open problems in algebraic graph theor
 
 ## Directory
 
-- [`lean/`](lean/) — Kernel-only Lean 4 (`v4.37.0`) formalizations (Mathlib only; zero `sorry`, zero `native_decide`, standard axioms only).
+- [`lean/`](lean/) — Kernel-only Lean 4 (`v4.37.0`) formalizations (16 library modules + [`Graphs/Verify.lean`](lean/Graphs/Verify.lean); Mathlib only, zero `sorry`, zero `native_decide`, standard axioms only).
 
 ## Findings Summary
+
+### Moore-57 (`srg(3250, 57, 0, 1)`)
+
+| Result | Scope / Obstruction | Verification | Lean 4 Module |
+|---|---|---|---|
+| **PID Trace–Rank engine & Hoffman–Singleton** | Elementary PID trace–rank identity over $\mathbb{Z}[1/N]$ ($p \nmid N$); self-contained rational Hoffman–Singleton proof ($d \in \{2, 3, 7, 57\}$) | Lean 4 kernel (`trace_perm_mul_idempotent_eq_finrank`, `moore_degree_mem`) | [`TraceRank.lean`](lean/Graphs/Common/TraceRank.lean), [`Basic.lean`](lean/Graphs/Moore57/Basic.lean) |
+| **No involutions & odd $\|\mathrm{Aut}\|$** | Fixed-subgraph trichotomy + Higman-free short proof via $65a_0 = 3200 + 2e + 15r$ and mod-2 star rank ($r \ge m - 1$) | Lean 4 kernel (`moore57_no_involution`, `moore57_aut_odd_order`) | [`NoInvolutions.lean`](lean/Graphs/Moore57/NoInvolutions.lean) |
+| **Odd-prime, Frobenius & semiprime reductions** | Exact classifications for $p \in \{3, 5, 7, 11, 13, 19\}$, $C_{13}$ centralizers, no $C_{33}$, Frobenius $F_{39}/F_{57}$ zero self-loops & intra-triple edges, and $C_{15}/C_{35}/C_{55}$ pinnings | Lean 4 kernel (`prime3_classification`..`prime19_classification`, `no_c33`, `c35_pinning`, `c15_pinning`, `c55_pinning`) | [`Automorphisms.lean`](lean/Graphs/Moore57/Automorphisms.lean) |
+| **$p = 7$ cycle-orbit laws** | $\le 1$ neighbor per orbit from $U$; unique 2-edge partner orbit at shift difference $\pm 3k \pmod 7$; no 2-edges across distinct step classes | Lean 4 kernel (`p7_law1_fixNbhd_at_most_one_in_orbit`, `p7_law2_cycle_orbit_unique_two_edge`, `p7_law3_two_edge_same_step_class`) | [`P7CycleLaw.lean`](lean/Graphs/Moore57/P7CycleLaw.lean) |
+| **Holonomy-Zero Theorem** | For any odd $p \ge 3$ and girth-5 Moore graph of degree $p + 2$ with $x^p = 1$ acting freely off $\mathrm{Fix}(x) \cong C_5$, pentagram holonomy $\sigma = 0$ and $G[U] \cong p C_5$ | Lean 4 kernel (`holonomy_zero_fix_c5_odd`, `holonomy_zero_fix_c5`) | [`HolonomyZero.lean`](lean/Graphs/Moore57/HolonomyZero.lean) |
+| **400-coclique $\leftrightarrow$ $S(2, 8, 400)$ polarity** | Outer degree 8, Steiner system $S(2, 8, 400)$, 50-block spreads, $\Gamma_1(C)$ commutant $A_1^2 + A_1 = 49I + S$, $E_7 \mathbf{1}_C = 0$, $e(C, B) = 8\|B\|$ | Lean 4 kernel (`coclique400_steiner_system`, `coclique400_commutant_identity`) | [`Coclique.lean`](lean/Graphs/Moore57/Coclique.lean) |
 
 ### Conway-99 (`srg(99, 14, 1, 2)`)
 
@@ -31,5 +42,3 @@ Formal Lean 4 search-space reductions for open problems in algebraic graph theor
 | **Deficiency-1 & 1-plane switch obstruction** | Removing $q^2$ skew lines of $PG(3, q)$ leaves a genuine line; every non-collineation 1-plane switch puts moved blocks in `0` spreads (`0` spreads total if no line of $\pi_0$ is preserved) | Lean 4 kernel (`deficiency_one_line_lemma`, `plane_switch_no_spread_moved`) | [`Deficiency.lean`](lean/Graphs/Steiner/Deficiency.lean) |
 | **Singer-cycle coset spreads (`S(2, 8, 400)`)** | Every Singer-cycle negation-switched $S(2, 8, 400)$ design (`128` masks) escapes depth-0 death via explicit 50-block coset spreads | Lean 4 kernel (`cosetSpread_50_isValid`, `cosetSpread_50_neg_isValid`) | [`Deficiency.lean`](lean/Graphs/Steiner/Deficiency.lean) |
 | **General-$q$ regular-core `PG(3, q)` closures** | Impossibility of Case A regular ($q \ge 4$), Case A `(1a)` Hall ($q \ge 6$), Case B all Hall (odd $q \ge 7$), Case-2 Hall ($q \ge 4$), $U_{p_0}$ $k = 2$ ($q \ge 6$), $b_{r_0} = q+1$ ($2k < q$), plus unique regular base at distance $\le 3$ ($q \ge 7$) | Lean 4 kernel (`caseA_regular_impossible`, `caseB_all_hall_impossible`, `unique_regular_base_dist_le_3`, …) | [`PG3qClosure.lean`](lean/Graphs/Steiner/PG3qClosure.lean) |
-
-*(Moore-57 Lean 4 reduction suite is being added next.)*

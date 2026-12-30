@@ -1,0 +1,56 @@
+import Graphs
+
+/-!
+# Axiom Verification Report (`Graphs.Verify`)
+
+Prints the Lean 4 axioms depended upon by headline theorems across all three
+graph-theory suites in `Graphs` (`Moore57`, `Conway99`, `Steiner`) and the
+shared `Common.TraceRank` engine.
+
+Every theorem below must report only standard Lean 4 axioms
+(`[propext, Classical.choice, Quot.sound]`) with zero `sorryAx`, zero
+`Lean.ofReduceBool` (`native_decide`), and zero custom axioms.
+-/
+
+-- Common Trace-Rank engine
+#print axioms Graphs.Common.trace_perm_mul_idempotent_eq_finrank
+
+-- Moore-57
+#print axioms Graphs.Moore57.moore_degree_mem
+#print axioms Graphs.Moore57.moore57_no_involution
+#print axioms Graphs.Moore57.moore57_aut_odd_order
+#print axioms Graphs.Moore57.prime3_classification
+#print axioms Graphs.Moore57.prime5_classification
+#print axioms Graphs.Moore57.prime7_classification
+#print axioms Graphs.Moore57.prime11_classification
+#print axioms Graphs.Moore57.prime13_classification
+#print axioms Graphs.Moore57.prime19_classification
+#print axioms Graphs.Moore57.no_c33
+#print axioms Graphs.Moore57.c35_pinning
+#print axioms Graphs.Moore57.c15_pinning
+#print axioms Graphs.Moore57.c55_pinning
+#print axioms Graphs.Moore57.p7_law2_cycle_orbit_unique_two_edge
+#print axioms Graphs.Moore57.p7_law3_two_edge_same_step_class
+#print axioms Graphs.Moore57.holonomy_zero_fix_c5_odd
+#print axioms Graphs.Moore57.coclique400_commutant_identity
+
+-- Conway-99
+#print axioms Conway99.conway_family_params
+#print axioms Conway99.conway99_involution_unique
+#print axioms Conway99.tight_subgraph_eq_one
+#print axioms Conway99.inducedL23_inter_law
+#print axioms Conway99.card_outerTriangles
+#print axioms Conway99.conway99_order3_stabilizing_L23_fixed_point_free
+#print axioms Conway99.involution_stabilized_L23_iff
+#print axioms Conway99.k7_turan_universal_avoid_P3
+#print axioms Conway99.conway99_unique_negative_phase
+
+-- Steiner PG(3, q)
+#print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7
+#print axioms Graphs.Steiner.PG3.deficiency_one_line_lemma
+#print axioms Graphs.Steiner.PG3.plane_switch_no_spread_moved
+#print axioms Graphs.Steiner.cosetSpread_50_isValid
+#print axioms Graphs.Steiner.PG3.caseA_regular_impossible
+#print axioms Graphs.Steiner.PG3.caseA_1a_hall_impossible
+#print axioms Graphs.Steiner.PG3.caseB_all_hall_impossible
+#print axioms Graphs.Steiner.PG3.unique_regular_base_dist_le_3
