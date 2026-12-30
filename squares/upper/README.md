@@ -8,11 +8,11 @@ See [`ATTRIBUTIONS.md`](../../ATTRIBUTIONS.md) for original packing discoverers 
 
 | $n$ | Our Certified $L$ | Prior Art | Float64 Seed | Authoritative Lean 4 Proof |
 |---:|---|---|---|---|
-| **536** | $\dfrac{2365659870130244613}{10^{17}} = 23.65659870130244613$ | [verified](https://squaremath.org/cases/536.html) (`23.65685424`), [unverified](https://github.com/jlevy/squares/issues/1279) (`23.656524965361`) | [`witnesses/n536.json`](witnesses/n536.json) | [`N536.lean`](../lean/Squares/Cases/N536.lean) (`packing_n536`) |
+| **536** | $\dfrac{2365659870130244613}{10^{17}} = 23.65659870130244613$ | [verified](https://squaremath.org/cases/536.html) (`23.65685424`), [queued exact cert](https://github.com/jlevy/squares/issues/1279) (`23.656524965361`) | [`witnesses/n536.json`](witnesses/n536.json) | [`N536.lean`](../lean/Squares/Cases/N536.lean) (`packing_n536`) |
 
 - **Authoritative certificate vs. float64 seed:** [`witnesses/n536.json`](witnesses/n536.json) stores the float64 `(cx, cy, theta)` packing seed; **[`N536.lean`](../lean/Squares/Cases/N536.lean)** is the authoritative exact integer-interval certificate (`D = 10^13`), verified directly inside Lean's kernel via `Squares.Upper.checkIntervalPacking_sound`.
 - **Verification method:** Fixed-denominator (`D = 10^13`) pure-integer interval bounds on $(\cos\theta, \sin\theta)$ lifted to exact real angles via the Intermediate Value Theorem, combined with a sorted-$x$ sweep-line that prunes $\binom{536}{2} = 143{,}380$ pairs down to `12,617` SAT checks inside Lean's kernel.
-- **Frontier note:** This strictly improves the verified upper bound over the $18 + 4\sqrt{2}$ `{0°, 45°}` barrier by `-0.00025554`; an unverified reported upper bound of `23.656524965361` exists separately on the reported lane ([`jlevy/squares#1279`](https://github.com/jlevy/squares/issues/1279)).
+- **Frontier note:** This strictly improves the verified upper bound over the $18 + 4\sqrt{2}$ `{0°, 45°}` barrier by `-0.00025554`. Separately, [`jlevy/squares#1279`](https://github.com/jlevy/squares/issues/1279) now includes an exact rational certificate for `23.656524965361` queued for Stage 4 replay (not yet merged into `verified_upper_bound`).
 
 ## 2. Exact Zero-Padding Algebraic Proofs (14 Counts)
 

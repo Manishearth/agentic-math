@@ -1,11 +1,10 @@
 """Witness converter and Lean 4 case emitter for upper-bound square packings.
 
-Generates:
-1. Clean-schema JSON witness `squares/upper/witnesses/n536.json` from numerical coordinates.
-2. Exact integer-interval Lean 4 proof `Squares/Cases/N536.lean` (`Squares.Upper.Interval`).
-3. 12 exact Z[sqrt(2)] quarter-integer Lean 4 proofs (`Squares.Upper.Sqrt2`).
-4. 2 exact Z[sqrt(2), sqrt(1+sqrt(2))] quarter-integer Lean 4 proofs (`Squares.Upper.QAlpha`).
-5. Aggregator module `Squares/Cases/UpperAll.lean`.
+Reads the float64 seed `squares/upper/witnesses/n536.json` and generates:
+1. Exact integer-interval Lean 4 proof `Squares/Cases/N536.lean` (`Squares.Upper.Interval`).
+2. 12 exact Z[sqrt(2)] quarter-integer Lean 4 proofs (`Squares.Upper.Sqrt2`).
+3. 2 exact Z[sqrt(2), sqrt(1+sqrt(2))] quarter-integer Lean 4 proofs (`Squares.Upper.QAlpha`).
+4. Aggregator module `Squares/Cases/UpperAll.lean`.
 
 Every generated witness is independently verified in Python using the exact same integer
 predicates as the corresponding Lean 4 kernel checker prior to emitting Lean source files.
@@ -18,7 +17,6 @@ import functools
 import json
 import math
 from pathlib import Path
-from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WITNESS_DIR = REPO_ROOT / "squares" / "upper" / "witnesses"
