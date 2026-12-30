@@ -28,7 +28,7 @@ For a Conway-99 graph `G` with a nontrivial involution `t ∈ Aut(G)` and canoni
 open scoped BigOperators
 open SimpleGraph
 
-namespace Conway99
+namespace Graphs.Conway99
 
 section InvolutionFrameDef
 
@@ -924,5 +924,5 @@ theorem k7_turan_universal_avoid_P3 (K : SimpleGraph (Fin 7)) [DecidableRel K.Ad
 
 end K7Turan
 
-end Conway99
+end Graphs.Conway99
 

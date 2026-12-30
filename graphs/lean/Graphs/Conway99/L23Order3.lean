@@ -23,7 +23,7 @@ This module proves:
 open scoped BigOperators
 open SimpleGraph
 
-namespace Conway99
+namespace Graphs.Conway99
 
 /-! ### The `3 × 3` Rook's Graph `L_2(3)` and Uniqueness -/
 
@@ -876,4 +876,4 @@ theorem conway99_order3_stabilizing_L23_fixed_point_free (hG : IsConway99 G)
 
 end Conway99Order3
 
-end Conway99
+end Graphs.Conway99

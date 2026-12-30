@@ -19,7 +19,7 @@ the rational spectral divisibility constraint `7 ∣ (4 a_0(t) + a_1(t) - 18)` f
 open scoped BigOperators
 open SimpleGraph
 
-namespace Conway99
+namespace Graphs.Conway99
 
 section OrbitDivisibility
 
@@ -1379,4 +1379,4 @@ theorem conway99_involution_unique (hG : IsConway99 G) (t : G ≃g G)
 
 end InvolutionAnalysis
 
-end Conway99
+end Graphs.Conway99

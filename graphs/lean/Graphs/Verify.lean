@@ -35,15 +35,15 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Moore57.coclique400_commutant_identity
 
 -- Conway-99
-#print axioms Conway99.conway_family_params
-#print axioms Conway99.conway99_involution_unique
-#print axioms Conway99.tight_subgraph_eq_one
-#print axioms Conway99.inducedL23_inter_law
-#print axioms Conway99.card_outerTriangles
-#print axioms Conway99.conway99_order3_stabilizing_L23_fixed_point_free
-#print axioms Conway99.involution_stabilized_L23_iff
-#print axioms Conway99.k7_turan_universal_avoid_P3
-#print axioms Conway99.conway99_unique_negative_phase
+#print axioms Graphs.Conway99.conway_family_params
+#print axioms Graphs.Conway99.conway99_involution_unique
+#print axioms Graphs.Conway99.tight_subgraph_eq_one
+#print axioms Graphs.Conway99.inducedL23_inter_law
+#print axioms Graphs.Conway99.card_outerTriangles
+#print axioms Graphs.Conway99.conway99_order3_stabilizing_L23_fixed_point_free
+#print axioms Graphs.Conway99.involution_stabilized_L23_iff
+#print axioms Graphs.Conway99.k7_turan_universal_avoid_P3
+#print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
 #print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7

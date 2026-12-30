@@ -28,7 +28,7 @@ Main results:
 open scoped BigOperators Matrix
 open Matrix SimpleGraph
 
-namespace Conway99
+namespace Graphs.Conway99
 
 /-- A finite simple graph belongs to the Conway family `srg(v, k, 1, 2)` if it is
 `k`-regular, every adjacent pair has exactly `1` common neighbor, and every distinct
@@ -1144,4 +1144,4 @@ theorem dvd_seven_of_order_three (hG : IsConway99 G) (g : G ≃g G)
 
 end SpectralProjections
 
-end Conway99
+end Graphs.Conway99
