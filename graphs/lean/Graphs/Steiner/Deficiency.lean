@@ -2,7 +2,11 @@ import Mathlib.Data.Fintype.BigOperators
 import Mathlib.Data.Finset.Card
 import Mathlib.Data.ZMod.Basic
 import Mathlib.GroupTheory.Perm.Basic
-import Mathlib.Tactic
+import Mathlib.Tactic.Abel
+import Mathlib.Tactic.IntervalCases
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.Ring
+import Mathlib.Tactic.Tauto
 
 /-!
 # Finite Projective 3-Spaces, Deficiency-1 Line Lemma, 1-Plane Switches, and Singer Coset Spreads
