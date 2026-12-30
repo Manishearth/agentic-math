@@ -21,5 +21,8 @@ lake build Squares
   - [`Interval.lean`](Squares/Upper/Interval.lean) — Fixed-denominator integer interval + Intermediate Value Theorem unit-circle lifting + sweep-line SAT checker (`checkIntervalPacking_sound`).
   - [`Sqrt2.lean`](Squares/Upper/Sqrt2.lean) — Exact $\mathbb{Z}[\sqrt{2}]$ quarter-integer $\{0^\circ, 45^\circ\}$ checker (`checkSqrt2Packing_sound`).
   - [`QAlpha.lean`](Squares/Upper/QAlpha.lean) — Exact $\mathbb{Z}[\sqrt{2}, \sqrt{1+\sqrt{2}}]$ quarter-integer $\{0^\circ, \theta_0\}$ checker (`checkQAlphaPacking_sound`).
+- **Lower-bound soundness (`Squares/Lower/`):**
+  - [`Selector.lean`](Squares/Lower/Selector.lean) — Directional-selector lower-bound soundness (`claims_disjoint_of_closed_disjoint` via Hahn–Banach, `exists_strictly_tilted_closed_disjoint`, $D_4$ fundamental-domain reduction, and master counting theorem `selectorMeasure_no_packing_lt` backing `n = 57`).
+  - [`MarkCover.lean`](Squares/Lower/MarkCover.lean) — Mark-cover C4-Voronoi reduction (`BinTree`, pure-`Int` strip-cover verifier `checkStripCoverRange_sound`, $D_4$ symmetry verifier `checkSymPerm_sound`, subset-subsumption verifier `checkSubsetsRange_sound`, and master theorem `markCover_no_packing_of_cores`).
 - **Verified upper-bound theorems (`Squares/Cases/`):**
   - [`UpperAll.lean`](Squares/Cases/UpperAll.lean) — Aggregates all 15 upper-bound case theorems (`N536`, `N54`, `N178`, and 12 exact $\mathbb{Q}(\sqrt{2})$ cases). See [`../upper/README.md`](../upper/README.md) for the full table.
