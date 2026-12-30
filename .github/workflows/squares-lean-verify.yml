@@ -1,0 +1,77 @@
+name: Verify Square-Packing Lean 4 Proofs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'squares/lean/**'
+      - '.github/workflows/squares-lean-verify.yml'
+  pull_request:
+    paths:
+      - 'squares/lean/**'
+      - '.github/workflows/squares-lean-verify.yml'
+  workflow_dispatch:
+
+jobs:
+  verify-squares-lean:
+    name: Build, leanchecker, and axiom audit (squares/lean)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: squares/lean
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch Mathlib cache
+        run: lake exe cache get
+
+      - name: Build Squares and Squares.Verify
+        run: lake build Squares Squares.Verify
+
+      - name: Run leanchecker on Squares.Verify
+        run: lake env leanchecker Squares.Verify
+
+      - name: Enforce axiom allowlist on Squares/Verify.lean
+        run: |
+          lake env lean Squares/Verify.lean | tee /tmp/verify_axioms.txt
+          python3 - <<'PY'
+          import re, sys
+
+          ALLOWED = {"propext", "Classical.choice", "Quot.sound"}
+          MIN_THEOREMS = 17
+          text = open("/tmp/verify_axioms.txt", encoding="utf-8").read()
+
+          dep_pat = re.compile(r"^'([^']+)' depends on axioms: \[([^\]]*)\]\s*$")
+          none_pat = re.compile(r"^'([^']+)' does not depend on any axioms\s*$")
+
+          checked = []
+          bad = []
+          for line in text.splitlines():
+              m = dep_pat.match(line.strip())
+              if m:
+                  thm = m.group(1)
+                  axioms = {a.strip() for a in m.group(2).split(",") if a.strip()}
+                  checked.append(thm)
+                  extra = sorted(axioms - ALLOWED)
+                  if extra:
+                      bad.append((thm, extra))
+                  continue
+              m2 = none_pat.match(line.strip())
+              if m2:
+                  checked.append(m2.group(1))
+
+          print(f"Checked {len(checked)} theorem axiom report(s).")
+          if len(checked) < MIN_THEOREMS:
+              print(f"ERROR: expected at least {MIN_THEOREMS} theorems, got {len(checked)}", file=sys.stderr)
+              sys.exit(1)
+          if bad:
+              for thm, extra in bad:
+                  print(f"ERROR: {thm} uses disallowed axiom(s): {extra}", file=sys.stderr)
+              sys.exit(1)
+          print("OK: all reported axioms are in the standard allowlist.")
+          PY
