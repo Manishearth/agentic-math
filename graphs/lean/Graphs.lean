@@ -1,3 +1,9 @@
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
 import Graphs.Steiner.PG3qClosure
+import Graphs.Conway99.Basic
+import Graphs.Conway99.Involution
+import Graphs.Conway99.L23Structure
+import Graphs.Conway99.L23Order3
+import Graphs.Conway99.L23Involution
+import Graphs.Conway99.PrismPhase
