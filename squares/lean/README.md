@@ -12,9 +12,10 @@ cd squares/lean
 lake exe cache get
 lake build Squares Squares.Verify
 lake env lean Squares/Verify.lean
+lake env leanchecker Squares.Verify
 ```
 
-`Squares/Verify.lean` runs `#print axioms` on all 15 `packing_n*` upper-bound theorems and both lower-bound soundness theorems (`selectorMeasure_no_packing_lt` and `markCover_no_packing_of_cores`).
+`Squares/Verify.lean` runs `#print axioms` on all 15 `packing_n*` upper-bound theorems and both lower-bound soundness theorems (`selectorMeasure_no_packing_lt` and `markCover_no_packing_of_cores`). Every theorem reports only `[propext, Classical.choice, Quot.sound]`, and `lake env leanchecker Squares.Verify` exits `0` with zero errors.
 
 ## Module Map
 
