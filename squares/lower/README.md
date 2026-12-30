@@ -6,7 +6,7 @@ Independently verified lower-bound certificates ($s(n) \ge L$) proving that $n$ 
 
 | $n$ | Our Certified Bound | Prior Art | Method | Verification | Directory |
 |---:|---|---|---|---|---|
-| **57** | $s(57) \ge \dfrac{2027}{256} = 7.91796875$ | [verified](https://github.com/jlevy/squares/blob/main/packing/frontier/n-057.md) (`7.914`) | 14-ray chiral directional-selector measure (`991` segments; method via [`jlevy/squares#1485`](https://github.com/jlevy/squares/issues/1485)) | Independent exact `BigRational` + `i128` (`2^-40`) 3D B&B (`726,223` boxes, `0` uncovered, `42.9s`) | [`n57/`](n57/) |
+| **57** | $s(57) \ge \dfrac{2027}{256} = 7.91796875$ | [`7.914`](https://squaremath.org/cases/57.html) | 14-ray chiral directional-selector measure (`991` segments; method via [`jlevy/squares#1485`](https://github.com/jlevy/squares/issues/1485)) | Independent exact `BigRational` + `i128` (`2^-40`) 3D B&B (`726,223` boxes, `0` uncovered, `42.9s`) | [`n57/`](n57/) |
 
 *(Mark-cover branch-and-bound lower bound for `n = 42` is being added next.)*
 
