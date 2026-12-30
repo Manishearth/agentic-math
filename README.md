@@ -16,9 +16,13 @@ Minimum side length $s(n)$ of a square containing $n$ interior-disjoint unit squ
 
 ### Algebraic Graph Theory ([`graphs/`](graphs/))
 
-Open problems in algebraic graph theory (**Moore-57**, **Conway-99**, and **Steiner `S(2, q+1, (q+1)(q²+1))` / `PG(3, q)`** spread systems).
+Formal Lean 4 search-space reductions for **Moore-57**, **Conway-99**, and **Steiner `S(2, q+1, (q+1)(q²+1))` / `PG(3, q)`** spread systems.
 
-- *In progress — see [`graphs/README.md`](graphs/README.md).*
+| Result | Summary | Verification | Links |
+|---|---|---|---|
+| **Steiner `PG(3, q)` spread obstructions** | Spectral $q \in \{2, 7\}$, Deficiency-1 & 1-plane switch depth-0 death (all $q \ge 2$), Singer coset spreads on $S(2, 8, 400)$, general-$q$ regular/Hall closures (Case A reg $q \ge 4$, Case A `(1a)` Hall $q \ge 6$, Case B all Hall odd $q \ge 7$, Case-2 Hall $q \ge 4$, unique regular base at distance $\le 3$) | Lean 4 kernel (35 theorems, zero `sorry`/`native_decide`) | [`graphs/README.md`](graphs/README.md), [`Graphs/Steiner/`](graphs/lean/Graphs/Steiner/) |
+
+*(Conway-99 and Moore-57 Lean 4 reduction suites are being added next.)*
 
 ## Repository Layout
 
@@ -27,7 +31,8 @@ Open problems in algebraic graph theory (**Moore-57**, **Conway-99**, and **Stei
   - [`squares/upper/`](squares/upper/) — Upper-bound witnesses, scripts, and summary tables.
   - [`squares/lower/`](squares/lower/) — Lower-bound witnesses and verified certificates.
   - [`squares/rust/`](squares/rust/) — Zero-trust exact-arithmetic Rust verifiers and solvers.
-- [`graphs/`](graphs/) — Moore-57, Conway-99, and Steiner-system reductions.
+- [`graphs/`](graphs/) — Algebraic graph theory Lean 4 formalizations.
+  - [`graphs/lean/`](graphs/lean/) — Lean 4 (`v4.37.0`) search-space reduction proofs.
 
 ## License
 
