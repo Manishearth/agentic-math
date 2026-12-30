@@ -143,18 +143,6 @@ pub fn circumradius_lower_chord(t0_s: i128, t1_s: i128) -> (i128, i128) {
     (a_r_0.min(a_r_1), b_r)
 }
 
-/// Exact fixed-point multiplication `floor((a * b) / SCALE)`.
-#[inline]
-pub fn mul_floor(a_s: i128, b_s: i128) -> i128 {
-    div_floor(a_s * b_s, SCALE)
-}
-
-/// Exact fixed-point multiplication `ceil((a * b) / SCALE)`.
-#[inline]
-pub fn mul_ceil(a_s: i128, b_s: i128) -> i128 {
-    div_ceil(a_s * b_s, SCALE)
-}
-
 /// Sound upper bound on `(n_s * dt_s^2) / (4 * t0_s^3)` in units of `SCALE`,
 /// where `n_s >= 0`, `dt_s >= 0`, `t0_s > 0` are all scaled by `SCALE`.
 /// Uses chained ceiling divisions to avoid `i128` overflow.

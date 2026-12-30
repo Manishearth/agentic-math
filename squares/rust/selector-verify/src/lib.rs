@@ -301,4 +301,66 @@ mod tests {
         let err = w.check_mass_exact().expect_err("total_mass == n must be rejected");
         assert!(err.contains("mass bound failed"), "unexpected error: {err}");
     }
+
+    #[test]
+    fn test_negative_chiral_asymmetry_rejected() {
+        // Same valid geometry and mass (1.5 < 2.0) as `test_synthetic_n2_valid_proof_passes`,
+        // but asymmetric chiral shifts (`f_pos != f_neg`) break odd/even `D_4` parity and miss
+        // coverage on the fundamental domain, so the verifier MUST reject it.
+        let baseline = make_n2_witness(15, 8, 3, false);
+        let base_res = verify_witness(
+            &baseline,
+            VerifyConfig { max_depth: 20, max_uncovered_report: 4, verbose: false },
+        )
+        .expect("baseline mass check should pass");
+        assert!(base_res.coverage.passed, "zero-shift baseline must pass");
+
+        let mut asym = baseline;
+        asym.segments[0].f_pos = [0; 7];
+        asym.segments[0].f_neg = [256; 7];
+        let res = verify_witness(
+            &asym,
+            VerifyConfig { max_depth: 10, max_uncovered_report: 2, verbose: false },
+        )
+        .expect("asymmetric witness mass check passes (1.5 < 2), coverage must fail");
+        assert!(!res.coverage.passed, "chiral asymmetric witness MUST be rejected");
+        assert!(res.coverage.total_uncovered > 0);
+    }
+
+    #[test]
+    fn test_negative_step6_small_slope_rejected() {
+        // L = 15/8 = 1.875, L/2 = 480/512 = 0.9375.
+        // Place a single zero-shift segment at h = 223/512 = 0.435546875, so at y = L/2:
+        // |y - h| = 0.501953125 > 0.5 (missed as t -> 0+), yet < R(1/128) ≈ 0.50389.
+        // Total mass = 8 * 3 * (32/512) = 1.5 < 2.0; Slab 0 (0, 1/128] MUST reject it.
+        let w = SelectorWitness {
+            schema: "test".to_string(),
+            n: 2,
+            side_num: 15,
+            side_den: 8,
+            threshold_num: 1,
+            threshold_den: 1,
+            coord_denom: 512,
+            weight_denom: 1,
+            shift_denom: 128,
+            segments: vec![SegmentWitness {
+                h_num: 223,
+                a_num: 464,
+                b_num: 496,
+                f_pos: [0; 7],
+                f_neg: [0; 7],
+                weight_num: 3,
+            }],
+        };
+        let res = verify_witness(
+            &w,
+            VerifyConfig { max_depth: 12, max_uncovered_report: 2, verbose: false },
+        )
+        .expect("mass check passes (1.5 < 2), Step 6 slab must fail");
+        assert!(!res.coverage.passed, "small-slope Step 6 failure MUST be rejected");
+        assert!(
+            !res.coverage.slabs[0].uncovered.is_empty(),
+            "Slab 0 (Step 6) must report uncovered boxes"
+        );
+    }
 }

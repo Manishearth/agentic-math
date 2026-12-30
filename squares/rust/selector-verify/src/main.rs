@@ -1,19 +1,53 @@
 //! CLI entrypoint for the zero-trust directional-selector verifier.
 //!
 //! Usage:
-//!   `selector-verify verify <path/to/witness.json> [--max-depth N]`
+//!   `selector-verify verify <path/to/witness.json> [--max-depth N] [--threads N] [--json]`
 
 use num_traits::ToPrimitive;
 use selector_verify::fixed::SCALE;
 use selector_verify::verify::VerifyConfig;
 use selector_verify::verify_witness;
 use selector_verify::witness::SelectorWitness;
+use serde::Serialize;
 use std::env;
 use std::process;
 
+#[derive(Serialize)]
+struct SlabJson {
+    name: String,
+    root_boxes: u64,
+    verified_boxes: u64,
+    pruned_outside_domain: u64,
+    max_depth: u32,
+    uncovered_count: usize,
+    elapsed_secs: f64,
+}
+
+#[derive(Serialize)]
+struct ReportJson<'a> {
+    witness_path: &'a str,
+    n: u64,
+    side_num: u64,
+    side_den: u64,
+    threshold_num: u64,
+    threshold_den: u64,
+    total_mass: String,
+    target_mass: String,
+    margin: String,
+    segment_count: usize,
+    nonzero_shift_segments: usize,
+    passed: bool,
+    total_verified_boxes: u64,
+    total_pruned_boxes: u64,
+    max_depth: u32,
+    total_uncovered: usize,
+    elapsed_secs: f64,
+    slabs: Vec<SlabJson>,
+}
+
 fn print_usage() {
     eprintln!("Usage:");
-    eprintln!("  selector-verify verify <witness.json> [--max-depth <N>]");
+    eprintln!("  selector-verify verify <witness.json> [--max-depth <N>] [--threads <N>] [--json]");
 }
 
 fn main() {
@@ -28,6 +62,8 @@ fn main() {
         verbose: true,
         ..VerifyConfig::default()
     };
+    let mut threads: Option<usize> = None;
+    let mut json_output = false;
 
     let mut i = 3;
     while i < args.len() {
@@ -43,11 +79,42 @@ fn main() {
                 });
                 i += 2;
             }
+            "--threads" => {
+                if i + 1 >= args.len() {
+                    eprintln!("Error: --threads requires a value");
+                    process::exit(2);
+                }
+                let n: usize = args[i + 1].parse().unwrap_or_else(|_| {
+                    eprintln!("Error: invalid --threads value '{}'", args[i + 1]);
+                    process::exit(2);
+                });
+                if n == 0 {
+                    eprintln!("Error: --threads must be >= 1");
+                    process::exit(2);
+                }
+                threads = Some(n);
+                i += 2;
+            }
+            "--json" => {
+                json_output = true;
+                i += 1;
+            }
             other => {
                 eprintln!("Error: unrecognized argument '{other}'");
                 print_usage();
                 process::exit(2);
             }
+        }
+    }
+
+    if json_output {
+        cfg.verbose = false;
+    }
+
+    if let Some(n) = threads {
+        if let Err(e) = rayon::ThreadPoolBuilder::new().num_threads(n).build_global() {
+            eprintln!("Error: failed to configure Rayon thread pool ({n} threads): {e}");
+            process::exit(2);
         }
     }
 
@@ -59,18 +126,20 @@ fn main() {
         }
     };
 
-    println!("=== Directional-Selector Square-Packing Lower-Bound Verifier ===");
-    println!("Witness file : {witness_path}");
-    println!(
-        "Target claim : s({}) >= {}/{} ({:.12})",
-        witness.n,
-        witness.side_num,
-        witness.side_den,
-        (witness.side_num as f64) / (witness.side_den as f64)
-    );
-    println!("Max B&B depth: {}", cfg.max_depth);
-    println!("Fixed-point  : exact i128, SCALE = 2^40 = {SCALE}");
-    println!();
+    if !json_output {
+        println!("=== Directional-Selector Square-Packing Lower-Bound Verifier ===");
+        println!("Witness file : {witness_path}");
+        println!(
+            "Target claim : s({}) >= {}/{} ({:.12})",
+            witness.n,
+            witness.side_num,
+            witness.side_den,
+            (witness.side_num as f64) / (witness.side_den as f64)
+        );
+        println!("Max B&B depth: {}", cfg.max_depth);
+        println!("Fixed-point  : exact i128, SCALE = 2^40 = {SCALE}");
+        println!();
+    }
 
     let res = match verify_witness(&witness, cfg) {
         Ok(r) => r,
@@ -81,6 +150,48 @@ fn main() {
     };
 
     let m = &res.mass;
+    let cov = &res.coverage;
+
+    if json_output {
+        let report = ReportJson {
+            witness_path,
+            n: witness.n,
+            side_num: witness.side_num,
+            side_den: witness.side_den,
+            threshold_num: witness.threshold_num,
+            threshold_den: witness.threshold_den,
+            total_mass: m.total_mass.to_string(),
+            target_mass: m.target_mass.to_string(),
+            margin: m.margin.to_string(),
+            segment_count: m.segment_count,
+            nonzero_shift_segments: m.nonzero_shift_segments,
+            passed: cov.passed,
+            total_verified_boxes: cov.total_verified_boxes,
+            total_pruned_boxes: cov.total_pruned_boxes,
+            max_depth: cov.max_depth,
+            total_uncovered: cov.total_uncovered,
+            elapsed_secs: cov.elapsed.as_secs_f64(),
+            slabs: cov
+                .slabs
+                .iter()
+                .map(|s| SlabJson {
+                    name: s.name.clone(),
+                    root_boxes: s.root_boxes,
+                    verified_boxes: s.verified_boxes,
+                    pruned_outside_domain: s.pruned_outside_domain,
+                    max_depth: s.max_depth,
+                    uncovered_count: s.uncovered.len(),
+                    elapsed_secs: s.elapsed.as_secs_f64(),
+                })
+                .collect(),
+        };
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).expect("failed to serialize JSON report")
+        );
+        process::exit(if cov.passed { 0 } else { 1 });
+    }
+
     println!("[1/2] Exact BigRational Mass Check: PASS");
     println!(
         "  Segments        : {} total ({} with non-zero 14-ray shifts)",

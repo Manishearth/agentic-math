@@ -106,10 +106,6 @@ impl SelectorWitness {
         }
 
         let side_length = BigRational::new(BigInt::from(self.side_num), BigInt::from(self.side_den));
-        if side_length <= BigRational::from_integer(BigInt::from(1)) {
-            // Note: s(1) = 1; any packing of >= 1 unit square needs L >= 1.
-            // Still allow L > 0 mathematically, just require L > 0 strictly.
-        }
         let threshold = BigRational::new(
             BigInt::from(self.threshold_num),
             BigInt::from(self.threshold_den),

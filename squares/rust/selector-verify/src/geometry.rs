@@ -146,8 +146,6 @@ pub struct CompiledWitness {
     pub weight_scale_den: i128,
     /// Segments sorted by `h_lo` ascending for binary-search height filtering.
     pub segments: Vec<CompiledSegment>,
-    /// Prefix maximum of `h_hi` across `segments` (to make binary search 100% sound even if `h_lo != h_hi`).
-    pub max_h_hi: i128,
     /// Sorted unique critical heights `c in [SCALE/2, half_side_hi]` for Step 6 small-slope charts.
     pub critical_heights: Vec<i128>,
 }
@@ -268,7 +266,6 @@ impl CompiledWitness {
         }
 
         segments.sort_by_key(|s| s.h_lo);
-        let max_h_hi = segments.iter().map(|s| s.h_hi).max().unwrap_or(0);
 
         crit_set.sort_unstable();
         crit_set.dedup();
@@ -282,7 +279,6 @@ impl CompiledWitness {
             threshold_acc,
             weight_scale_den,
             segments,
-            max_h_hi,
             critical_heights: crit_set,
         })
     }
