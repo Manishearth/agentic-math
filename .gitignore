@@ -1,0 +1,19 @@
+# Lean / Lake
+.lake/
+*.olean
+*.ilean
+*.c.trace
+*.trace
+
+# Rust / Cargo
+target/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
