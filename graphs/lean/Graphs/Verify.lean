@@ -65,6 +65,19 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.case2_hoffman_coclique_C22
 #print axioms Graphs.Conway99.card_case2Parts5Domain
 #print axioms Graphs.Conway99.case2_parts5_mem_domain
+#print axioms Graphs.Conway99.card_survivorId
+#print axioms Graphs.Conway99.survivor17_edge_histogram
+#print axioms Graphs.Conway99.survivorGraph_pairwise_noniso
+#print axioms Graphs.Conway99.survivorGraph_avoidsF17
+#print axioms Graphs.Conway99.p2_turan17_triangle_isolation
+#print axioms Graphs.Conway99.p2_turan17_matching_le_two
+#print axioms Graphs.Conway99.p2_turan17_no_cycle_ge_four
+#print axioms Graphs.Conway99.p2_turan17_classification
+#print axioms Graphs.Conway99.avoidsF17_iff_exists_survivor
+#print axioms Graphs.Conway99.p2_turan17_edge_le_six
+#print axioms Graphs.Conway99.p2_turan17_ge_four_is_star
+#print axioms Graphs.Conway99.p2_turan17_nonstar_edge_le_three
+#print axioms Graphs.Conway99.f17_pairwise_incomparable
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
