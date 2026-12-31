@@ -46,24 +46,20 @@ jobs:
           MIN_THEOREMS = 159
           text = open("/tmp/verify_axioms.txt", encoding="utf-8").read()
 
-          dep_pat = re.compile(r"^'([^']+)' depends on axioms: \[([^\]]*)\]\s*$")
-          none_pat = re.compile(r"^'([^']+)' does not depend on any axioms\s*$")
+          dep_pat = re.compile(r"^'([^']+)' depends on axioms: \[([^\]]*)\]\s*$", re.M | re.S)
+          none_pat = re.compile(r"^'([^']+)' does not depend on any axioms\s*$", re.M)
 
           checked = []
           bad = []
-          for line in text.splitlines():
-              m = dep_pat.match(line.strip())
-              if m:
-                  thm = m.group(1)
-                  axioms = {a.strip() for a in m.group(2).split(",") if a.strip()}
-                  checked.append(thm)
-                  extra = sorted(axioms - ALLOWED)
-                  if extra:
-                      bad.append((thm, extra))
-                  continue
-              m2 = none_pat.match(line.strip())
-              if m2:
-                  checked.append(m2.group(1))
+          for m in dep_pat.finditer(text):
+              thm = m.group(1)
+              axioms = {a.strip() for a in m.group(2).split(",") if a.strip()}
+              checked.append(thm)
+              extra = sorted(axioms - ALLOWED)
+              if extra:
+                  bad.append((thm, extra))
+          for m2 in none_pat.finditer(text):
+              checked.append(m2.group(1))
 
           print(f"Checked {len(checked)} theorem axiom report(s).")
           if len(checked) < MIN_THEOREMS:
