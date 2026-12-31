@@ -12,6 +12,7 @@ import Graphs.Conway99.L23Order3
 import Graphs.Conway99.L23Involution
 import Graphs.Conway99.L23Disjoint
 import Graphs.Conway99.L23Class3B
+import Graphs.Conway99.L23Class3BGauge
 import Graphs.Conway99.Case2Coclique
 import Graphs.Conway99.Case2G4C4
 import Graphs.Conway99.P2Turan17
