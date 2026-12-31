@@ -54,8 +54,9 @@ pub struct GeomTable {
     pub ray_x: Vec<i64>,
     pub ray_y: Vec<i64>,
     pub ray_l: Vec<i64>,
-    /// Exact integer half-width lower bound W[bin][ray] (size K x 4K).
+    /// Exact integer half-width lower bound W[bin][ray] (size K x 4K), plus flat layout.
     pub half_width: Vec<Vec<i64>>,
+    pub half_width_flat: Vec<i64>,
     /// Exact min and max of half_width[b][j] over all b in 0..K (size 4K).
     pub min_half_width: Vec<i64>,
     pub max_half_width: Vec<i64>,
@@ -76,6 +77,64 @@ pub struct GeomTable {
     pub contains_pi4: Vec<bool>,
     /// Exact floor(U * sqrt(2)).
     pub u_sqrt2_floor: i64,
+
+    /// Exact positive-cone sector-envelope tables for zero-loss hierarchical ray filtering.
+    pub anchor_stride: usize,
+    pub n_anchors: usize,
+    pub anchor_ray: Vec<usize>,
+    pub anchor_rx: Vec<i64>,
+    pub anchor_ry: Vec<i64>,
+    pub anchor_rl: Vec<i64>,
+    /// Per-sector interior-ray lower bounds W_sec_a[b][m], W_sec_b[b][m] (size K x M).
+    /// Satisfy A_j * W_sec_a[b][m] + B_j * W_sec_b[b][m] <= D_j * W[b][j] for all j in m*S+1..m*S+S.
+    pub w_sec_a: Vec<Vec<i64>>,
+    pub w_sec_b: Vec<Vec<i64>>,
+    pub min_w_sec_a: Vec<i64>,
+    pub min_w_sec_b: Vec<i64>,
+    /// Unified zero-slope-loss per-anchor half-width table W_env[b][a] (size K x M), plus flat layout.
+    pub w_env: Vec<Vec<i64>>,
+    pub w_env_flat: Vec<i64>,
+    pub min_w_env: Vec<i64>,
+    pub max_w_env: Vec<i64>,
+    /// For each sector m, bitmask of the `anchor_stride` bins b1 whose incident rays fall strictly inside sector m.
+    pub sector_bin_mask: Vec<u128>,
+    /// For each ray j in sector m, minimal non-negative slack such that for all b1 NOT in sector_bin_mask[m]:
+    /// A_j * W[b1][ja] + B_j * W[b1][jb] - sector_out_slack[j] <= D_j * W[b1][j].
+    pub sector_out_slack: Vec<i128>,
+    /// Per-ray exact positive-cone decomposition: A_j * r_a + B_j * r_b == D_j * r_j,
+    /// with den_j = A_j * l_a + B_j * l_b.
+    pub cone_a: Vec<i128>,
+    pub cone_b: Vec<i128>,
+    pub cone_d: Vec<i128>,
+    pub cone_den: Vec<i128>,
+    pub cone_num_a: Vec<i128>,
+    pub cone_den_a: Vec<i128>,
+    pub cone_num_b: Vec<i128>,
+    pub cone_den_b: Vec<i128>,
+
+    /// Chunked angular bins for chunk-pruned exact s_all[j].
+    pub n_chunks: usize,
+    pub chunk_masks: Vec<u128>,
+    pub chunk_min_w: Vec<Vec<i64>>, // [chunk][ray]
+
+    /// Coarse all-sector positive-cone tables (stride 16 -> 32 anchors for K=128)
+    /// for ultra-fast sound Phase A convergence before exact Phase B polish.
+    pub coarse_stride: usize,
+    pub n_coarse: usize,
+    pub coarse_rx: Vec<i64>,
+    pub coarse_ry: Vec<i64>,
+    pub coarse_rl: Vec<i64>,
+    pub c_cone_a: Vec<i128>,
+    pub c_cone_b: Vec<i128>,
+    pub c_cone_d: Vec<i128>,
+    pub c_cone_den: Vec<i128>,
+    pub c_cone_num_a: Vec<i128>,
+    pub c_cone_den_a: Vec<i128>,
+    pub c_cone_num_b: Vec<i128>,
+    pub c_cone_den_b: Vec<i128>,
+    pub w_coarse_flat: Vec<i64>, // [b * n_coarse + m]
+    pub min_w_coarse: Vec<i64>,
+    pub max_w_coarse: Vec<i64>,
 }
 
 impl GeomTable {
@@ -289,6 +348,401 @@ impl GeomTable {
             }
         }
 
+        // Keep anchor spacing at ~2.81 deg (128 anchors, 0.03% = 0.00015 U cone loss):
+        // K=128 -> stride 4, K=64 -> stride 2, K<=32 -> stride 1 (exact raw rays!).
+        let anchor_stride = if k >= 128 && k % 4 == 0 {
+            4
+        } else if k >= 64 && k % 2 == 0 {
+            2
+        } else {
+            1
+        };
+        let n_anchors = n_rays / anchor_stride;
+        let mut anchor_ray = Vec::with_capacity(n_anchors);
+        let mut anchor_rx = Vec::with_capacity(n_anchors);
+        let mut anchor_ry = Vec::with_capacity(n_anchors);
+        let mut anchor_rl = Vec::with_capacity(n_anchors);
+        for m in 0..n_anchors {
+            let jr = m * anchor_stride;
+            anchor_ray.push(jr);
+            anchor_rx.push(ray_x[jr]);
+            anchor_ry.push(ray_y[jr]);
+            anchor_rl.push(ray_l[jr]);
+        }
+
+        let gcd_i128 = |mut a: i128, mut b: i128| -> i128 {
+            a = a.abs();
+            b = b.abs();
+            while b != 0 {
+                let t = a % b;
+                a = b;
+                b = t;
+            }
+            a.max(1)
+        };
+
+        let mut cone_a = vec![0i128; n_rays];
+        let mut cone_b = vec![0i128; n_rays];
+        let mut cone_d = vec![1i128; n_rays];
+        let mut cone_den = vec![1i128; n_rays];
+        let mut cone_num_a = vec![1i128; n_rays];
+        let mut cone_den_a = vec![1i128; n_rays];
+        let mut cone_num_b = vec![0i128; n_rays];
+        let mut cone_den_b = vec![1i128; n_rays];
+        let mut w_sec_a = vec![vec![0i64; n_anchors]; k];
+        let mut w_sec_b = vec![vec![0i64; n_anchors]; k];
+
+        for m in 0..n_anchors {
+            let m_next = (m + 1) % n_anchors;
+            let ja = anchor_ray[m];
+            let jb = anchor_ray[m_next];
+            let rxa = ray_x[ja] as i128;
+            let rya = ray_y[ja] as i128;
+            let rla = ray_l[ja] as i128;
+            let rxb = ray_x[jb] as i128;
+            let ryb = ray_y[jb] as i128;
+            let rlb = ray_l[jb] as i128;
+
+            let det = rxa * ryb - rya * rxb;
+            assert!(det > 0, "anchor sector {m} must have strictly positive angle < pi");
+
+            for off in 1..anchor_stride {
+                let j = ja + off;
+                let rxj = ray_x[j] as i128;
+                let ryj = ray_y[j] as i128;
+                let a_raw = rxj * ryb - ryj * rxb;
+                let b_raw = rxa * ryj - rya * rxj;
+                assert!(a_raw > 0 && b_raw > 0, "ray {j} not strictly inside cone {m}");
+                assert_eq!(a_raw * rxa + b_raw * rxb, det * rxj);
+                assert_eq!(a_raw * rya + b_raw * ryb, det * ryj);
+
+                let g = gcd_i128(det, gcd_i128(a_raw, b_raw));
+                let a_coef = a_raw / g;
+                let b_coef = b_raw / g;
+                let d_coef = det / g;
+                let den = a_coef * rla + b_coef * rlb;
+
+                cone_a[j] = a_coef;
+                cone_b[j] = b_coef;
+                cone_d[j] = d_coef;
+                cone_den[j] = den;
+
+                let na_raw = d_coef * rla;
+                let ga = gcd_i128(na_raw, den);
+                cone_num_a[j] = na_raw / ga;
+                cone_den_a[j] = den / ga;
+
+                let nb_raw = d_coef * rlb;
+                let gb = gcd_i128(nb_raw, den);
+                cone_num_b[j] = nb_raw / gb;
+                cone_den_b[j] = den / gb;
+            }
+
+            // Zero-slope-loss per-sector W bounds: start at exact endpoints (W[b][ja], W[b][jb])
+            // and subtract ONLY the exact minimal positive deficit over off in 1..anchor_stride!
+            for b in 0..k {
+                let wa0 = half_width[b][ja] as i128;
+                let wb0 = half_width[b][jb] as i128;
+                let mut max_du = 0i128;
+                for off in 1..anchor_stride {
+                    let j = ja + off;
+                    let exc = cone_a[j] * wa0 + cone_b[j] * wb0
+                        - cone_d[j] * (half_width[b][j] as i128);
+                    if exc > 0 {
+                        let du = (exc + cone_den[j] - 1) / cone_den[j];
+                        if du > max_du {
+                            max_du = du;
+                        }
+                    }
+                }
+                w_sec_a[b][m] = (wa0 - max_du * rla) as i64;
+                w_sec_b[b][m] = (wb0 - max_du * rlb) as i64;
+            }
+        }
+
+        // Soundness self-check: verify A_j * w_sec_a[b][m] + B_j * w_sec_b[b][m] <= D_j * W[b][j]
+        // for every bin b and every interior ray j in sector m.
+        for m in 0..n_anchors {
+            let ja = anchor_ray[m];
+            for off in 1..anchor_stride {
+                let j = ja + off;
+                for b in 0..k {
+                    let lhs = cone_a[j] * (w_sec_a[b][m] as i128)
+                        + cone_b[j] * (w_sec_b[b][m] as i128);
+                    let rhs = cone_d[j] * (half_width[b][j] as i128);
+                    assert!(
+                        lhs <= rhs,
+                        "w_sec soundness check failed at b={b}, j={j}: {lhs} > {rhs}"
+                    );
+                }
+            }
+        }
+
+        // Build w_env using ONLY non-incident sectors of bin b (zero V-corner loss: <= 1 tick!).
+        // The 4 incident sectors of bin b (m = b/S + q*(K/S)) are checked with exact raw rays.
+        let mut min_w_sec_a = vec![i64::MAX; n_anchors];
+        let mut min_w_sec_b = vec![i64::MAX; n_anchors];
+        let mut w_env = vec![vec![0i64; n_anchors]; k];
+        let mut min_w_env = vec![i64::MAX; n_anchors];
+        let mut max_w_env = vec![0i64; n_anchors];
+        let sectors_per_quad = k / anchor_stride;
+        for b in 0..k {
+            let inc_sec_mod = b / anchor_stride;
+            for m in 0..n_anchors {
+                if w_sec_a[b][m] < min_w_sec_a[m] {
+                    min_w_sec_a[m] = w_sec_a[b][m];
+                }
+                if w_sec_b[b][m] < min_w_sec_b[m] {
+                    min_w_sec_b[m] = w_sec_b[b][m];
+                }
+                let prev = (m + n_anchors - 1) % n_anchors;
+                let mut w = half_width[b][m * anchor_stride];
+                if anchor_stride > 1 {
+                    if m % sectors_per_quad != inc_sec_mod {
+                        w = w.min(w_sec_a[b][m]);
+                    }
+                    if prev % sectors_per_quad != inc_sec_mod {
+                        w = w.min(w_sec_b[b][prev]);
+                    }
+                }
+                w_env[b][m] = w;
+                if w < min_w_env[m] {
+                    min_w_env[m] = w;
+                }
+                if w > max_w_env[m] {
+                    max_w_env[m] = w;
+                }
+            }
+        }
+
+        // Soundness self-check for w_env on ALL non-incident sectors!
+        if anchor_stride > 1 {
+            for b in 0..k {
+                let inc_sec_mod = b / anchor_stride;
+                for m in 0..n_anchors {
+                    if m % sectors_per_quad == inc_sec_mod {
+                        continue;
+                    }
+                    let m_next = (m + 1) % n_anchors;
+                    let ja = anchor_ray[m];
+                    for off in 1..anchor_stride {
+                        let j = ja + off;
+                        let lhs = cone_a[j] * (w_env[b][m] as i128)
+                            + cone_b[j] * (w_env[b][m_next] as i128);
+                        let rhs = cone_d[j] * (half_width[b][j] as i128);
+                        assert!(lhs <= rhs, "w_env non-incident soundness failed at b={b}, j={j}");
+                    }
+                }
+            }
+        }
+
+        // Exact sector_bin_mask[m] and verified sector_out_slack[j] for O(S) sound s_all[j]!
+        let mut sector_bin_mask = vec![0u128; n_anchors];
+        let mut sector_out_slack = vec![0i128; n_rays];
+        for m in 0..n_anchors {
+            let m_next = (m + 1) % n_anchors;
+            let ja = anchor_ray[m];
+            let jb = anchor_ray[m_next];
+            let a0 = ja % k;
+            let mut smask = 0u128;
+            for off in 0..anchor_stride {
+                smask |= 1u128 << ((a0 + off) % k);
+            }
+            sector_bin_mask[m] = smask;
+
+            for off in 1..anchor_stride {
+                let j = ja + off;
+                let mut max_exc = 0i128;
+                for b1 in 0..k {
+                    if (smask & (1u128 << b1)) != 0 {
+                        continue;
+                    }
+                    let lhs = cone_a[j] * (half_width[b1][ja] as i128)
+                        + cone_b[j] * (half_width[b1][jb] as i128);
+                    let rhs = cone_d[j] * (half_width[b1][j] as i128);
+                    if lhs > rhs {
+                        let exc = lhs - rhs;
+                        if exc > max_exc {
+                            max_exc = exc;
+                        }
+                    }
+                }
+                sector_out_slack[j] = max_exc;
+                // Soundness self-check: for every b1 outside sector_bin_mask[m],
+                // A_j * W[b1][ja] + B_j * W[b1][jb] - sector_out_slack[j] <= D_j * W[b1][j].
+                for b1 in 0..k {
+                    if (smask & (1u128 << b1)) != 0 {
+                        continue;
+                    }
+                    let lhs = cone_a[j] * (half_width[b1][ja] as i128)
+                        + cone_b[j] * (half_width[b1][jb] as i128)
+                        - sector_out_slack[j];
+                    let rhs = cone_d[j] * (half_width[b1][j] as i128);
+                    assert!(lhs <= rhs, "sector_out_slack failed at b1={b1}, j={j}");
+                }
+            }
+        }
+
+        // Chunked angular bins for O(N_CHUNKS) sound lower bound on s_all[j].
+        let n_chunks = if k >= 16 && k % 16 == 0 {
+            16
+        } else if k >= 8 && k % 8 == 0 {
+            8
+        } else if k >= 4 && k % 4 == 0 {
+            4
+        } else {
+            1
+        };
+        let chunk_sz = k / n_chunks;
+        let mut chunk_masks = vec![0u128; n_chunks];
+        let mut chunk_min_w = vec![vec![i64::MAX; n_rays]; n_chunks];
+        for c in 0..n_chunks {
+            let mut cm = 0u128;
+            for b in (c * chunk_sz)..((c + 1) * chunk_sz) {
+                cm |= 1u128 << b;
+                for j in 0..n_rays {
+                    let w = half_width[b][j];
+                    if w < chunk_min_w[c][j] {
+                        chunk_min_w[c][j] = w;
+                    }
+                }
+            }
+            chunk_masks[c] = cm;
+        }
+
+        let mut half_width_flat = Vec::with_capacity(k * n_rays);
+        for b in 0..k {
+            half_width_flat.extend_from_slice(&half_width[b]);
+        }
+        let mut w_env_flat = Vec::with_capacity(k * n_anchors);
+        for b in 0..k {
+            w_env_flat.extend_from_slice(&w_env[b]);
+        }
+
+        // Build coarse all-sector positive-cone tables (stride = 16 for K=128 -> 32 anchors!).
+        let coarse_stride = if k >= 64 && k % 16 == 0 {
+            16
+        } else {
+            anchor_stride
+        };
+        let n_coarse = n_rays / coarse_stride;
+        let mut coarse_rx = Vec::with_capacity(n_coarse);
+        let mut coarse_ry = Vec::with_capacity(n_coarse);
+        let mut coarse_rl = Vec::with_capacity(n_coarse);
+        for m in 0..n_coarse {
+            let jr = m * coarse_stride;
+            coarse_rx.push(ray_x[jr]);
+            coarse_ry.push(ray_y[jr]);
+            coarse_rl.push(ray_l[jr]);
+        }
+        let mut c_cone_a = vec![0i128; n_rays];
+        let mut c_cone_b = vec![0i128; n_rays];
+        let mut c_cone_d = vec![1i128; n_rays];
+        let mut c_cone_den = vec![1i128; n_rays];
+        let mut c_cone_num_a = vec![0i128; n_rays];
+        let mut c_cone_den_a = vec![1i128; n_rays];
+        let mut c_cone_num_b = vec![0i128; n_rays];
+        let mut c_cone_den_b = vec![1i128; n_rays];
+        let mut w_coarse = vec![vec![0i64; n_coarse]; k];
+        for b in 0..k {
+            for m in 0..n_coarse {
+                w_coarse[b][m] = half_width[b][m * coarse_stride];
+            }
+        }
+        if coarse_stride > 1 {
+            for m in 0..n_coarse {
+                let m_next = (m + 1) % n_coarse;
+                let ja = m * coarse_stride;
+                let jb = m_next * coarse_stride;
+                let rxa = ray_x[ja] as i128;
+                let rya = ray_y[ja] as i128;
+                let rla = ray_l[ja] as i128;
+                let rxb = ray_x[jb] as i128;
+                let ryb = ray_y[jb] as i128;
+                let rlb = ray_l[jb] as i128;
+                let det = rxa * ryb - rya * rxb;
+                assert!(det > 0, "coarse sector {m} det <= 0");
+                for off in 1..coarse_stride {
+                    let j = ja + off;
+                    let rxj = ray_x[j] as i128;
+                    let ryj = ray_y[j] as i128;
+                    let a_raw = rxj * ryb - ryj * rxb;
+                    let b_raw = rxa * ryj - rya * rxj;
+                    assert!(a_raw > 0 && b_raw > 0);
+                    let g = gcd_i128(det, gcd_i128(a_raw, b_raw));
+                    let a_coef = a_raw / g;
+                    let b_coef = b_raw / g;
+                    let d_coef = det / g;
+                    let den = a_coef * rla + b_coef * rlb;
+                    c_cone_a[j] = a_coef;
+                    c_cone_b[j] = b_coef;
+                    c_cone_d[j] = d_coef;
+                    c_cone_den[j] = den;
+                    let na_raw = d_coef * rla;
+                    let ga = gcd_i128(na_raw, den);
+                    c_cone_num_a[j] = na_raw / ga;
+                    c_cone_den_a[j] = den / ga;
+                    let nb_raw = d_coef * rlb;
+                    let gb = gcd_i128(nb_raw, den);
+                    c_cone_num_b[j] = nb_raw / gb;
+                    c_cone_den_b[j] = den / gb;
+                }
+                for b in 0..k {
+                    let wa0 = half_width[b][ja] as i128;
+                    let wb0 = half_width[b][jb] as i128;
+                    let mut max_du = 0i128;
+                    for off in 1..coarse_stride {
+                        let j = ja + off;
+                        let exc = c_cone_a[j] * wa0 + c_cone_b[j] * wb0
+                            - c_cone_d[j] * (half_width[b][j] as i128);
+                        if exc > 0 {
+                            let du = (exc + c_cone_den[j] - 1) / c_cone_den[j];
+                            if du > max_du {
+                                max_du = du;
+                            }
+                        }
+                    }
+                    let wa = (wa0 - max_du * rla) as i64;
+                    let wb = (wb0 - max_du * rlb) as i64;
+                    if wa < w_coarse[b][m] {
+                        w_coarse[b][m] = wa;
+                    }
+                    if wb < w_coarse[b][m_next] {
+                        w_coarse[b][m_next] = wb;
+                    }
+                }
+            }
+            // Soundness self-check across ALL sectors and ALL bins!
+            for b in 0..k {
+                for m in 0..n_coarse {
+                    let m_next = (m + 1) % n_coarse;
+                    let ja = m * coarse_stride;
+                    for off in 1..coarse_stride {
+                        let j = ja + off;
+                        let lhs = c_cone_a[j] * (w_coarse[b][m] as i128)
+                            + c_cone_b[j] * (w_coarse[b][m_next] as i128);
+                        let rhs = c_cone_d[j] * (half_width[b][j] as i128);
+                        assert!(lhs <= rhs, "w_coarse soundness failed at b={b}, j={j}");
+                    }
+                }
+            }
+        }
+        let mut min_w_coarse = vec![i64::MAX; n_coarse];
+        let mut max_w_coarse = vec![i64::MIN; n_coarse];
+        let mut w_coarse_flat = Vec::with_capacity(k * n_coarse);
+        for b in 0..k {
+            for m in 0..n_coarse {
+                let w = w_coarse[b][m];
+                w_coarse_flat.push(w);
+                if w < min_w_coarse[m] {
+                    min_w_coarse[m] = w;
+                }
+                if w > max_w_coarse[m] {
+                    max_w_coarse[m] = w;
+                }
+            }
+        }
+
         Ok(Self {
             k,
             q,
@@ -302,6 +756,7 @@ impl GeomTable {
             ray_y,
             ray_l,
             half_width,
+            half_width_flat,
             min_half_width,
             max_half_width,
             wall_off,
@@ -313,6 +768,49 @@ impl GeomTable {
             end_chord_b,
             contains_pi4,
             u_sqrt2_floor,
+            anchor_stride,
+            n_anchors,
+            anchor_ray,
+            anchor_rx,
+            anchor_ry,
+            anchor_rl,
+            w_sec_a,
+            w_sec_b,
+            min_w_sec_a,
+            min_w_sec_b,
+            w_env,
+            w_env_flat,
+            min_w_env,
+            max_w_env,
+            sector_bin_mask,
+            sector_out_slack,
+            cone_a,
+            cone_b,
+            cone_d,
+            cone_den,
+            cone_num_a,
+            cone_den_a,
+            cone_num_b,
+            cone_den_b,
+            n_chunks,
+            chunk_masks,
+            chunk_min_w,
+            coarse_stride,
+            n_coarse,
+            coarse_rx,
+            coarse_ry,
+            coarse_rl,
+            c_cone_a,
+            c_cone_b,
+            c_cone_d,
+            c_cone_den,
+            c_cone_num_a,
+            c_cone_den_a,
+            c_cone_num_b,
+            c_cone_den_b,
+            w_coarse_flat,
+            min_w_coarse,
+            max_w_coarse,
         })
     }
 

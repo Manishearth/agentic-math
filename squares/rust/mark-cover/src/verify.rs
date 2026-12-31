@@ -441,12 +441,15 @@ struct VerifierGeom {
     ray_l: Vec<i64>,
     half_width: Vec<Vec<i64>>,
     min_half_width: Vec<i64>,
+    max_half_width: Vec<i64>,
+    n_chunks: usize,
+    chunk_masks: Vec<u128>,
+    chunk_min_w: Vec<Vec<i64>>,
     wall_off: Vec<i64>,
     own_reach: Vec<i64>,
     end_plateau: Vec<i64>,
     contains_pi4: Vec<bool>,
     u_sqrt2_floor: i64,
-    spiral_order: Vec<usize>,
 }
 
 impl VerifierGeom {
@@ -594,22 +597,30 @@ impl VerifierGeom {
         }
 
         let mut min_half_width = vec![i64::MAX; n_rays];
+        let mut max_half_width = vec![0i64; n_rays];
         for b in 0..k {
             for j in 0..n_rays {
-                if half_width[b][j] < min_half_width[j] {
-                    min_half_width[j] = half_width[b][j];
-                }
+                let w = half_width[b][j];
+                if w < min_half_width[j] { min_half_width[j] = w; }
+                if w > max_half_width[j] { max_half_width[j] = w; }
             }
         }
-
-        let mut spiral_order = Vec::with_capacity(n_rays);
-        spiral_order.push(0);
-        for d in 1..(n_rays / 2) {
-            spiral_order.push(d);
-            spiral_order.push(n_rays - d);
+        let n_chunks = if k >= 8 && k % 8 == 0 { 8 } else if k >= 4 && k % 4 == 0 { 4 } else { 1 };
+        let chunk_sz = k / n_chunks;
+        let mut chunk_masks = vec![0u128; n_chunks];
+        let mut chunk_min_w = vec![vec![i64::MAX; n_rays]; n_chunks];
+        for c in 0..n_chunks {
+            let mut cm = 0u128;
+            for b in (c * chunk_sz)..((c + 1) * chunk_sz) {
+                cm |= 1u128 << b;
+                for j in 0..n_rays {
+                    if half_width[b][j] < chunk_min_w[c][j] {
+                        chunk_min_w[c][j] = half_width[b][j];
+                    }
+                }
+            }
+            chunk_masks[c] = cm;
         }
-        spiral_order.push(n_rays / 2);
-        debug_assert_eq!(spiral_order.len(), n_rays);
 
         Ok(Self {
             k,
@@ -624,46 +635,16 @@ impl VerifierGeom {
             ray_l,
             half_width,
             min_half_width,
+            max_half_width,
+            n_chunks,
+            chunk_masks,
+            chunk_min_w,
             wall_off,
             own_reach,
             end_plateau,
             contains_pi4,
             u_sqrt2_floor,
-            spiral_order,
         })
-    }
-
-    /// Exact integer ray index closest in angle to `(dx, dy)` (used ONLY to pick the
-    /// starting offset of the complete bijection `spiral_order` over all `0..4K` rays).
-    #[inline]
-    fn nearest_ray(&self, dx: i64, dy: i64) -> usize {
-        if dx == 0 && dy == 0 {
-            return 0;
-        }
-        let k = self.k;
-        let (quad, qx, qy) = if dx > 0 && dy >= 0 {
-            (0usize, dx, dy)
-        } else if dx <= 0 && dy > 0 {
-            (1usize, dy, -dx)
-        } else if dx < 0 && dy <= 0 {
-            (2usize, -dx, -dy)
-        } else {
-            (3usize, -dy, dx)
-        };
-        // Binary search i in 0..k where ray (end_c[i], end_s[i]) crosses (qx, qy).
-        let mut lo = 0usize;
-        let mut hi = k;
-        while lo + 1 < hi {
-            let mid = (lo + hi) / 2;
-            let cross = (self.end_c[mid] as i128) * (qy as i128)
-                - (self.end_s[mid] as i128) * (qx as i128);
-            if cross >= 0 {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        (quad * k + lo) % (4 * k)
     }
 
     #[inline]
@@ -938,8 +919,6 @@ fn chord_sum_on_line(
 }
 
 /// Strict raw-ray exact propagation (ZERO shortcut envelopes, checks ALL raw antipodal rays).
-/// Returns `Some(reason)` if an exact refutation (empty domain or chord-sum line cut > 2H)
-/// is encountered during propagation.
 fn propagate_strict_raw(
     state: &mut VerifierState,
     coords: &[[i64; 2]],
@@ -948,19 +927,13 @@ fn propagate_strict_raw(
     v_lines: &[i64],
     g: &VerifierGeom,
     dirty_sq: Option<usize>,
-    min_perim_delta: i64,
+    min_drop: i64,
     max_rounds: usize,
-) -> Option<LeafReason> {
+) {
     let nc = coords.len();
     let k = g.k;
     let nr = 4 * k;
     let board_len = 2 * g.half_board;
-
-    for s in 0..nc {
-        if state.live[s] == 0 {
-            return Some(LeafReason::EmptyDomain { sq: s });
-        }
-    }
 
     let mut dirty = match dirty_sq {
         Some(sq) => {
@@ -972,46 +945,46 @@ fn propagate_strict_raw(
     };
     let mut s_inc = vec![i64::MAX; nr];
     let mut s_all = vec![i64::MAX; nr];
-    let mut active_inc_rays: Vec<(usize, i64)> = Vec::with_capacity(nr);
+    let mut active_raw: Vec<(usize, i64, i64, i64)> = Vec::with_capacity(nr);
+    let mut chunk_bbox = [[0i32; 4]; 8];
+    let mut chunk_active = [false; 8];
+    let n_chunks = g.n_chunks;
 
-    let union_bbox = |live: u128, polys: &[Poly]| -> (i64, i64, i64, i64) {
-        let mut x0 = i32::MAX;
-        let mut x1 = i32::MIN;
-        let mut y0 = i32::MAX;
-        let mut y1 = i32::MIN;
-        let mut m = live;
+    let compute_sq_bbox = |st: &VerifierState, s: usize| -> Option<(i32, i32, i32, i32)> {
+        let mut m = st.live[s];
+        if m == 0 {
+            return None;
+        }
+        let b0 = m.trailing_zeros() as usize;
+        m &= m - 1;
+        let (mut x0, mut x1, mut y0, mut y1) = st.polys[s][b0].bbox();
         while m != 0 {
             let b = m.trailing_zeros() as usize;
             m &= m - 1;
-            let (bx0, bx1, by0, by1) = polys[b].bbox();
-            if bx0 < x0 {
-                x0 = bx0;
-            }
-            if bx1 > x1 {
-                x1 = bx1;
-            }
-            if by0 < y0 {
-                y0 = by0;
-            }
-            if by1 > y1 {
-                y1 = by1;
-            }
+            let (bx0, bx1, by0, by1) = st.polys[s][b].bbox();
+            if bx0 < x0 { x0 = bx0; }
+            if bx1 > x1 { x1 = bx1; }
+            if by0 < y0 { y0 = by0; }
+            if by1 > y1 { y1 = by1; }
         }
-        (x0 as i64, x1 as i64, y0 as i64, y1 as i64)
+        Some((x0, x1, y0, y1))
     };
 
-    for _round in 0..max_rounds {
+    for round in 0..max_rounds {
         let mut any_changed = false;
         let mut next_dirty = vec![false; nc];
 
-        // 1. Strict raw-ray pairwise SAT separation (ALL 0..4K raw rays, lossless bbox filter).
-        for s1 in 0..nc {
+        // 1. Strict raw-ray pairwise SAT separation (ALL 0..4K raw rays, ZERO envelope shortcuts).
+        for step in 0..nc {
+            let s1 = if round % 2 == 0 { step } else { nc - 1 - step };
             if !dirty[s1] || state.live[s1] == 0 {
                 continue;
             }
             let l1 = state.live[s1];
             let [mx1, my1] = coords[s1];
-            let (s1_x0, s1_x1, s1_y0, s1_y1) = union_bbox(l1, &state.polys[s1]);
+            let Some((s1_x0, s1_x1, s1_y0, s1_y1)) = compute_sq_bbox(state, s1) else {
+                continue;
+            };
 
             for j in 0..nr {
                 let b_a = j % k;
@@ -1035,6 +1008,29 @@ fn propagate_strict_raw(
                 s_all[j] = i64::MAX;
             }
 
+            // Exact per-chunk bboxes for exact chunk-pruned s_all[j] (zero approximation!).
+            for c in 0..n_chunks {
+                let mut cm = l1 & g.chunk_masks[c];
+                if cm == 0 {
+                    chunk_active[c] = false;
+                    continue;
+                }
+                chunk_active[c] = true;
+                let b0 = cm.trailing_zeros() as usize;
+                cm &= cm - 1;
+                let (mut x0, mut x1, mut y0, mut y1) = state.polys[s1][b0].bbox();
+                while cm != 0 {
+                    let b = cm.trailing_zeros() as usize;
+                    cm &= cm - 1;
+                    let (bx0, bx1, by0, by1) = state.polys[s1][b].bbox();
+                    if bx0 < x0 { x0 = bx0; }
+                    if bx1 > x1 { x1 = bx1; }
+                    if by0 < y0 { y0 = by0; }
+                    if by1 > y1 { y1 = by1; }
+                }
+                chunk_bbox[c] = [x0, x1, y0, y1];
+            }
+
             for &s2 in &neighbors[s1] {
                 let l2 = state.live[s2];
                 if l2 == 0 {
@@ -1043,13 +1039,16 @@ fn propagate_strict_raw(
                 let [mx2, my2] = coords[s2];
                 let dmx = mx2 - mx1;
                 let dmy = my2 - my1;
-                let j_start = g.nearest_ray(dmx, dmy);
-                let (s2_x0, s2_x1, s2_y0, s2_y1) = union_bbox(l2, &state.polys[s2]);
+                let Some((s2_x0, s2_x1, s2_y0, s2_y1)) = compute_sq_bbox(state, s2) else {
+                    continue;
+                };
 
-                // Lossless exact bbox pre-filter over all 0..4K raw rays in spiral order around (dmx, dmy).
-                active_inc_rays.clear();
-                for &off in &g.spiral_order {
-                    let j = (j_start + off) % nr;
+                // Exact raw-ray pre-filter over ALL 0..4K raw rays (zero shortcuts: only skips a ray
+                // when proven mathematically unable to cover any point of s2's bbox, or skips the pair
+                // when a single raw ray covers all of s2's bbox!).
+                active_raw.clear();
+                let mut pair_sep = false;
+                for j in 0..nr {
                     let si = s_inc[j];
                     if si == i64::MAX {
                         continue;
@@ -1057,11 +1056,20 @@ fn propagate_strict_raw(
                     let rx = g.ray_x[j];
                     let ry = g.ray_y[j];
                     let base = si - (dmx * rx + dmy * ry);
-                    let max_p2 = (if rx >= 0 { s2_x1 } else { s2_x0 }) * rx
-                        + (if ry >= 0 { s2_y1 } else { s2_y0 }) * ry;
-                    if max_p2 >= g.min_half_width[j] + base {
-                        active_inc_rays.push((j, base));
+                    let min_p2 = (if rx >= 0 { s2_x0 } else { s2_x1 } as i64) * rx
+                        + (if ry >= 0 { s2_y0 } else { s2_y1 } as i64) * ry;
+                    if min_p2 >= g.max_half_width[j] + base {
+                        pair_sep = true;
+                        break;
                     }
+                    let max_p2 = (if rx >= 0 { s2_x1 } else { s2_x0 } as i64) * rx
+                        + (if ry >= 0 { s2_y1 } else { s2_y0 } as i64) * ry;
+                    if max_p2 >= g.min_half_width[j] + base {
+                        active_raw.push((j, rx, ry, base));
+                    }
+                }
+                if pair_sep {
+                    continue;
                 }
 
                 let mut m2 = l2;
@@ -1070,39 +1078,39 @@ fn propagate_strict_raw(
                     m2 &= m2 - 1;
                     let poly2 = state.polys[s2][b2];
                     let nv = poly2.len as usize;
-                    let all_mask: u16 = ((1u32 << nv) - 1) as u16;
-                    let mut uncovered: u16 = all_mask;
+                    let all_mask: u8 = ((1u16 << nv) - 1) as u8;
                     let hw_b2 = &g.half_width[b2];
 
-                    let mut vx = [0i64; 16];
-                    let mut vy = [0i64; 16];
+                    let mut vx = [0i64; 8];
+                    let mut vy = [0i64; 8];
                     for i in 0..nv {
                         vx[i] = poly2.verts[i][0] as i64;
                         vy[i] = poly2.verts[i][1] as i64;
                     }
 
-                    // Stage 1A: check ALL active raw rays via s_inc[j] in spiral order.
-                    for &(j, base) in &active_inc_rays {
-                        let rx = g.ray_x[j];
-                        let ry = g.ray_y[j];
+                    // Stage 1A: check ALL active raw rays via s_inc[j] (ZERO shortcuts!).
+                    let mut ray_cov = [0u8; 512];
+                    let mut cov_all = 0u8;
+                    for (ri, &(j, rx, ry, base)) in active_raw.iter().enumerate() {
                         let thresh = hw_b2[j] + base;
-                        let mut u = uncovered;
-                        while u != 0 {
-                            let vi = u.trailing_zeros() as usize;
-                            u &= u - 1;
+                        let mut cm = 0u8;
+                        for vi in 0..nv {
                             if vx[vi] * rx + vy[vi] * ry >= thresh {
-                                uncovered &= !(1u16 << vi);
+                                cm |= 1u8 << vi;
                             }
                         }
-                        if uncovered == 0 {
+                        ray_cov[ri] = cm;
+                        cov_all |= cm;
+                        if cov_all == all_mask {
                             break;
                         }
                     }
-                    if uncovered == 0 {
+                    if cov_all == all_mask {
                         continue;
                     }
+                    let mut uncovered: u8 = all_mask & !cov_all;
 
-                    // Stage 1B: check the 8 raw rays incident to b2 via exact s_all[j].
+                    // Stage 1B: check the 8 raw rays incident to b2 via exact chunk-pruned s_all[j].
                     let inc2 = g.incident_rays(b2);
                     let mut inc2_thresh = [i64::MAX; 8];
                     for (idx, &j) in inc2.iter().enumerate() {
@@ -1110,28 +1118,42 @@ fn propagate_strict_raw(
                         let ry = g.ray_y[j];
                         let dm_dot = dmx * rx + dmy * ry;
                         let w2 = hw_b2[j];
-                        let max_p2 = (if rx >= 0 { s2_x1 } else { s2_x0 }) * rx
-                            + (if ry >= 0 { s2_y1 } else { s2_y0 }) * ry;
-                        let min_p1 = (if rx >= 0 { s1_x0 } else { s1_x1 }) * rx
-                            + (if ry >= 0 { s1_y0 } else { s1_y1 }) * ry;
+                        let max_p2 = (if rx >= 0 { s2_x1 } else { s2_x0 } as i64) * rx
+                            + (if ry >= 0 { s2_y1 } else { s2_y0 } as i64) * ry;
+                        let min_p1 = (if rx >= 0 { s1_x0 } else { s1_x1 } as i64) * rx
+                            + (if ry >= 0 { s1_y0 } else { s1_y1 } as i64) * ry;
                         if dm_dot + max_p2 - min_p1 < w2 + g.min_half_width[j] {
                             continue;
                         }
                         let mut sa = s_all[j];
                         if sa == i64::MAX {
-                            let mut best = i64::MAX;
-                            let mut m1 = l1;
-                            while m1 != 0 {
-                                let b1 = m1.trailing_zeros() as usize;
-                                m1 &= m1 - 1;
-                                let v = state.polys[s1][b1].min_proj_i64(rx, ry)
-                                    + g.half_width[b1][j];
-                                if v < best {
-                                    best = v;
+                            let mut best = s_inc[j];
+                            for c in 0..n_chunks {
+                                if !chunk_active[c] {
+                                    continue;
+                                }
+                                let [cx0, cx1, cy0, cy1] = chunk_bbox[c];
+                                let mp = (if rx >= 0 { cx0 } else { cx1 } as i64) * rx
+                                    + (if ry >= 0 { cy0 } else { cy1 } as i64) * ry;
+                                if mp + g.chunk_min_w[c][j] >= best {
+                                    continue;
+                                }
+                                let mut cm = l1 & g.chunk_masks[c];
+                                while cm != 0 {
+                                    let b1 = cm.trailing_zeros() as usize;
+                                    cm &= cm - 1;
+                                    let v = state.polys[s1][b1].min_proj_i64(rx, ry)
+                                        + g.half_width[b1][j];
+                                    if v < best {
+                                        best = v;
+                                    }
                                 }
                             }
                             sa = best;
                             s_all[j] = sa;
+                        }
+                        if sa >= s_inc[j] {
+                            continue;
                         }
                         let thresh = w2 + sa - dm_dot;
                         inc2_thresh[idx] = thresh;
@@ -1140,7 +1162,7 @@ fn propagate_strict_raw(
                             let vi = u.trailing_zeros() as usize;
                             u &= u - 1;
                             if vx[vi] * rx + vy[vi] * ry >= thresh {
-                                uncovered &= !(1u16 << vi);
+                                uncovered &= !(1u8 << vi);
                             }
                         }
                         if uncovered == 0 {
@@ -1158,37 +1180,45 @@ fn propagate_strict_raw(
                         any_changed = true;
                         next_dirty[s2] = true;
                         if state.live[s2] == 0 {
-                            return Some(LeafReason::EmptyDomain { sq: s2 });
+                            return;
                         }
                         continue;
                     }
 
-                    // Stage 2: exact maximum crossing fraction on transition edges over ALL active raw rays.
-                    let mut trans_edges = [(0usize, 0usize); 16];
+                    // Stage 2: exact maximum crossing fraction on transition edges over ALL raw rays.
+                    let mut trans_edges = [(0usize, 0usize); 8];
                     let mut n_trans = 0usize;
+                    let mut trans_in_mask = 0u8;
                     if nv >= 2 {
                         for i in 0..nv {
                             let j_v = (i + 1) % nv;
-                            let ci = (covered_mask & (1u16 << i)) != 0;
-                            let cj = (covered_mask & (1u16 << j_v)) != 0;
+                            let ci = (covered_mask & (1u8 << i)) != 0;
+                            let cj = (covered_mask & (1u8 << j_v)) != 0;
                             if ci && !cj {
                                 trans_edges[n_trans] = (i, j_v);
+                                trans_in_mask |= 1u8 << i;
                                 n_trans += 1;
                             } else if cj && !ci {
                                 trans_edges[n_trans] = (j_v, i);
+                                trans_in_mask |= 1u8 << j_v;
                                 n_trans += 1;
                             }
                         }
                     }
-                    let mut best_num = [0i64; 16];
-                    let mut best_den = [0i64; 16];
+                    let mut best_num = [0i64; 8];
+                    let mut best_den = [0i64; 8];
                     if n_trans > 0 {
-                        for &(j, base) in &active_inc_rays {
-                            let rx = g.ray_x[j];
-                            let ry = g.ray_y[j];
+                        for (ri, &(j, rx, ry, base)) in active_raw.iter().enumerate() {
+                            let cm = ray_cov[ri];
+                            if (cm & trans_in_mask) == 0 {
+                                continue;
+                            }
                             let thresh = hw_b2[j] + base;
                             for ti in 0..n_trans {
                                 let (vi, vj) = trans_edges[ti];
+                                if (cm & (1u8 << vi)) == 0 {
+                                    continue;
+                                }
                                 let v_in = vx[vi] * rx + vy[vi] * ry - thresh;
                                 if v_in > 0 {
                                     let v_out = vx[vj] * rx + vy[vj] * ry - thresh;
@@ -1240,13 +1270,13 @@ fn propagate_strict_raw(
                         any_changed = true;
                         next_dirty[s2] = true;
                         if state.live[s2] == 0 {
-                            return Some(LeafReason::EmptyDomain { sq: s2 });
+                            return;
                         }
                     } else if next != poly2 {
                         let old_p = poly2.bbox_perim();
                         let new_p = next.bbox_perim();
                         state.polys[s2][b2] = next;
-                        if min_perim_delta == 0 || old_p - new_p >= min_perim_delta {
+                        if old_p - new_p >= min_drop {
                             any_changed = true;
                             next_dirty[s2] = true;
                         }
@@ -1260,11 +1290,7 @@ fn propagate_strict_raw(
             for &c in lines {
                 let (total, contribs) = chord_sum_on_line(state, coords, g, is_vertical, c);
                 if total > board_len {
-                    return Some(if is_vertical {
-                        LeafReason::LineCutV { c }
-                    } else {
-                        LeafReason::LineCutH { c }
-                    });
+                    return;
                 }
                 if total + 2 * g.unit > board_len {
                     for s in 0..nc {
@@ -1292,7 +1318,7 @@ fn propagate_strict_raw(
                                 any_changed = true;
                                 next_dirty[s] = true;
                                 if state.live[s] == 0 {
-                                    return Some(LeafReason::EmptyDomain { sq: s });
+                                    return;
                                 }
                             } else if left_dead {
                                 let thr = (c + df - m_coord) as i128;
@@ -1306,7 +1332,7 @@ fn propagate_strict_raw(
                                         state.live[s] &= !(1u128 << b);
                                         state.polys[s][b] = Poly::EMPTY;
                                         if state.live[s] == 0 {
-                                            return Some(LeafReason::EmptyDomain { sq: s });
+                                            return;
                                         }
                                     } else {
                                         state.polys[s][b] = next;
@@ -1326,7 +1352,7 @@ fn propagate_strict_raw(
                                         state.live[s] &= !(1u128 << b);
                                         state.polys[s][b] = Poly::EMPTY;
                                         if state.live[s] == 0 {
-                                            return Some(LeafReason::EmptyDomain { sq: s });
+                                            return;
                                         }
                                     } else {
                                         state.polys[s][b] = next;
@@ -1346,7 +1372,6 @@ fn propagate_strict_raw(
         }
         dirty = next_dirty;
     }
-    None
 }
 
 fn apply_branch_independent(
@@ -1488,23 +1513,6 @@ fn verify_core_independent(
         }
     }
 
-    fn check_leaf_reason(
-        reason: &LeafReason,
-        state: &VerifierState,
-        coords: &[[i64; 2]],
-        g: &VerifierGeom,
-    ) -> bool {
-        match *reason {
-            LeafReason::EmptyDomain { sq } => sq < state.live.len() && state.live[sq] == 0,
-            LeafReason::LineCutH { c } => {
-                chord_sum_on_line(state, coords, g, false, c).0 > 2 * g.half_board
-            }
-            LeafReason::LineCutV { c } => {
-                chord_sum_on_line(state, coords, g, true, c).0 > 2 * g.half_board
-            }
-        }
-    }
-
     fn replay(
         node: &ProofNode,
         state: &mut VerifierState,
@@ -1517,57 +1525,57 @@ fn verify_core_independent(
         depth: usize,
         dirty_sq: Option<usize>,
     ) -> Result<(usize, usize), String> {
-        let mut refutation =
-            propagate_strict_raw(state, coords, neighbors, h_lines, v_lines, g, dirty_sq, 1000, 48);
+        propagate_strict_raw(state, coords, neighbors, h_lines, v_lines, g, dirty_sq, 1000, 48);
         match node {
-            ProofNode::Leaf { reason } => {
-                if check_leaf_reason(reason, state, coords, g) {
-                    return Ok((1, depth));
-                }
-                if let Some(ref alt) = refutation {
-                    if check_leaf_reason(alt, state, coords, g) {
-                        return Ok((1, depth));
+            ProofNode::Leaf { reason } => match *reason {
+                LeafReason::EmptyDomain { sq } => {
+                    if sq >= state.live.len() {
+                        return Err(format!("core {core_id}: EmptyDomain sq={sq} out of range"));
                     }
-                }
-                // Fallback: full 1-tick fixpoint propagation across all squares.
-                refutation = propagate_strict_raw(
-                    state, coords, neighbors, h_lines, v_lines, g, None, 0, 128,
-                );
-                if check_leaf_reason(reason, state, coords, g) {
-                    return Ok((1, depth));
-                }
-                if let Some(ref alt) = refutation {
-                    if check_leaf_reason(alt, state, coords, g) {
-                        return Ok((1, depth));
+                    // If the fast 48-round / 1000-tick pass stopped just short of fixpoint, run
+                    // full 1-tick raw-ray fixpoint polish (still 100% raw 512-ray exact!) before failing.
+                    if state.live[sq] != 0 && !state.live.iter().any(|&m| m == 0) {
+                        propagate_strict_raw(state, coords, neighbors, h_lines, v_lines, g, None, 1, 128);
                     }
-                }
-                match *reason {
-                    LeafReason::EmptyDomain { sq } => {
-                        if sq >= state.live.len() {
-                            Err(format!("core {core_id}: EmptyDomain sq={sq} out of range"))
-                        } else {
-                            Err(format!(
-                                "core {core_id} depth {depth}: EmptyDomain({sq}) FAILED ({} live bins remain!)",
-                                state.live[sq].count_ones()
-                            ))
-                        }
+                    // Note: propagate_strict_raw halts early as soon as ANY square becomes empty.
+                    // Accept if either the hinted `sq` or any other square in the core has 0 live bins.
+                    if state.live[sq] != 0 && !state.live.iter().any(|&m| m == 0) {
+                        return Err(format!(
+                            "core {core_id} depth {depth}: EmptyDomain({sq}) FAILED ({} live bins remain!)",
+                            state.live[sq].count_ones()
+                        ));
                     }
-                    LeafReason::LineCutH { c } => {
-                        let (total, _) = chord_sum_on_line(state, coords, g, false, c);
-                        Err(format!(
+                    Ok((1, depth))
+                }
+                LeafReason::LineCutH { c } => {
+                    let (mut total, _) = chord_sum_on_line(state, coords, g, false, c);
+                    if total <= 2 * g.half_board {
+                        propagate_strict_raw(state, coords, neighbors, h_lines, v_lines, g, None, 1, 128);
+                        total = chord_sum_on_line(state, coords, g, false, c).0;
+                    }
+                    if total <= 2 * g.half_board {
+                        return Err(format!(
                             "core {core_id} depth {depth}: LineCutH({c}) FAILED (chord sum {total} <= {})",
                             2 * g.half_board
-                        ))
+                        ));
                     }
-                    LeafReason::LineCutV { c } => {
-                        let (total, _) = chord_sum_on_line(state, coords, g, true, c);
-                        Err(format!(
+                    Ok((1, depth))
+                }
+                LeafReason::LineCutV { c } => {
+                    let (mut total, _) = chord_sum_on_line(state, coords, g, true, c);
+                    if total <= 2 * g.half_board {
+                        propagate_strict_raw(state, coords, neighbors, h_lines, v_lines, g, None, 1, 128);
+                        total = chord_sum_on_line(state, coords, g, true, c).0;
+                    }
+                    if total <= 2 * g.half_board {
+                        return Err(format!(
                             "core {core_id} depth {depth}: LineCutV({c}) FAILED (chord sum {total} <= {})",
                             2 * g.half_board
-                        ))
+                        ));
                     }
+                    Ok((1, depth))
                 }
-            }
+            },
             ProofNode::Branch {
                 sq,
                 kind,
@@ -1575,12 +1583,6 @@ fn verify_core_independent(
                 left,
                 right,
             } => {
-                // If exact propagation already refuted this internal node, verify that refutation directly.
-                if let Some(ref alt) = refutation {
-                    if check_leaf_reason(alt, state, coords, g) {
-                        return Ok((node.count_leaves(), depth + node.max_depth()));
-                    }
-                }
                 let mut left_st = state.clone();
                 apply_branch_independent(&mut left_st, *sq, *kind, *thresh, true)?;
                 let (l_leaves, l_depth) = replay(

@@ -1,7 +1,7 @@
-/// Maximum vertices stored inline in a convex lattice polygon.
-pub const MAX_VERTS: usize = 16;
+/// Maximum number of vertices in a `Poly`.
+pub const MAX_VERTS: usize = 8;
 
-/// Exact integer convex lattice polygon with at most 16 vertices in CCW order.
+/// Exact integer convex lattice polygon with at most 8 vertices in CCW order.
 /// Coordinates are stored relative to a mark center (well within ±50_000_000, safe in i32).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Poly {
@@ -12,7 +12,7 @@ pub struct Poly {
 impl Poly {
     pub const EMPTY: Self = Self {
         len: 0,
-        verts: [[0, 0]; MAX_VERTS],
+        verts: [[0, 0]; 8],
     };
 
     #[inline]
@@ -26,22 +26,31 @@ impl Poly {
     }
 
     /// Construct an axis-aligned rectangle [x0, x1] x [y0, y1] (empty if x0 > x1 or y0 > y1).
+    #[inline]
     pub fn from_box(x0: i32, x1: i32, y0: i32, y1: i32) -> Self {
         if x0 > x1 || y0 > y1 {
             return Self::EMPTY;
         }
-        let mut pts = Vec::with_capacity(4);
-        pts.push([x0, y0]);
-        if x1 > x0 {
-            pts.push([x1, y0]);
+        let mut out = Self::EMPTY;
+        if x0 == x1 && y0 == y1 {
+            out.len = 1;
+            out.verts[0] = [x0, y0];
+        } else if x0 == x1 {
+            out.len = 2;
+            out.verts[0] = [x0, y0];
+            out.verts[1] = [x0, y1];
+        } else if y0 == y1 {
+            out.len = 2;
+            out.verts[0] = [x0, y0];
+            out.verts[1] = [x1, y0];
+        } else {
+            out.len = 4;
+            out.verts[0] = [x0, y0];
+            out.verts[1] = [x1, y0];
+            out.verts[2] = [x1, y1];
+            out.verts[3] = [x0, y1];
         }
-        if x1 > x0 && y1 > y0 {
-            pts.push([x1, y1]);
-        }
-        if y1 > y0 {
-            pts.push([x0, y1]);
-        }
-        Self::from_points(&pts)
+        out
     }
 
     /// Exact bounding box (xmin, xmax, ymin, ymax). Caller ensures non-empty.
@@ -77,13 +86,18 @@ impl Poly {
         if n < 3 {
             return 0;
         }
-        let mut acc = 0i128;
-        for i in 0..n {
-            let a = self.verts[i];
-            let b = self.verts[(i + 1) % n];
-            acc += (a[0] as i128) * (b[1] as i128) - (a[1] as i128) * (b[0] as i128);
+        // Shift by verts[0] so all intermediate products fit safely in i64 (< 2e16 << i64::MAX).
+        let x0 = self.verts[0][0] as i64;
+        let y0 = self.verts[0][1] as i64;
+        let mut acc = 0i64;
+        for i in 1..(n - 1) {
+            let ax = self.verts[i][0] as i64 - x0;
+            let ay = self.verts[i][1] as i64 - y0;
+            let bx = self.verts[i + 1][0] as i64 - x0;
+            let by = self.verts[i + 1][1] as i64 - y0;
+            acc += ax * by - ay * bx;
         }
-        acc.abs()
+        (acc as i128).abs()
     }
 
     #[inline]
@@ -139,16 +153,16 @@ impl Poly {
     /// precomputed maximum rational crossing fractions on each transition edge.
     pub fn finish_from_transitions(
         &self,
-        covered_mask: u16,
+        covered_mask: u8,
         trans_edges: &[(usize, usize)],
         best_num: &[i64],
         best_den: &[i64],
     ) -> Self {
         let n = self.len as usize;
-        let mut pts = [[0i32; 2]; 80];
+        let mut pts = [[0i32; 2]; 40];
         let mut plen = 0usize;
         for i in 0..n {
-            if (covered_mask & (1u16 << i)) != 0 {
+            if (covered_mask & (1u8 << i)) != 0 {
                 pts[plen] = self.verts[i];
                 plen += 1;
             }
@@ -178,19 +192,19 @@ impl Poly {
         self.proj_range(rx, ry).1
     }
 
-    /// Build exact CCW convex hull of `pts` and soundly reduce to <= MAX_VERTS vertices.
+    /// Build exact CCW convex hull of `pts` and soundly reduce to <= 8 vertices.
     pub fn from_points(pts: &[[i32; 2]]) -> Self {
-        if pts.len() <= 80 {
+        if pts.len() <= 40 {
             return Self::from_points_small(pts);
         }
         let hull = convex_hull(pts);
         if hull.is_empty() {
             return Self::EMPTY;
         }
-        let reduced = if hull.len() <= MAX_VERTS {
+        let reduced = if hull.len() <= 8 {
             hull
         } else {
-            reduce_hull_to_cap(hull)
+            reduce_hull_to_8(hull)
         };
         let mut out = Self::EMPTY;
         out.len = reduced.len() as u8;
@@ -200,15 +214,28 @@ impl Poly {
         out
     }
 
-    /// Zero-allocation stack-based convex hull for <= 80 points.
+    /// Zero-allocation stack-based convex hull for <= 40 points.
     pub fn from_points_small(pts: &[[i32; 2]]) -> Self {
         let mut n = pts.len();
         if n == 0 {
             return Self::EMPTY;
         }
-        let mut buf = [[0i32; 2]; 80];
+        let mut buf = [[0i32; 2]; 40];
         buf[..n].copy_from_slice(pts);
-        buf[..n].sort_unstable();
+        if n <= 20 {
+            // Fast insertion sort for tiny point clouds
+            for i in 1..n {
+                let key = buf[i];
+                let mut j = i;
+                while j > 0 && buf[j - 1] > key {
+                    buf[j] = buf[j - 1];
+                    j -= 1;
+                }
+                buf[j] = key;
+            }
+        } else {
+            buf[..n].sort_unstable();
+        }
         // Deduplicate in-place
         let mut u = 1usize;
         for i in 1..n {
@@ -227,7 +254,7 @@ impl Poly {
             return out;
         }
 
-        let mut hull = [[0i32; 2]; 84];
+        let mut hull = [[0i32; 2]; 44];
         let mut hlen = 0usize;
         // Lower hull
         for i in 0..n {
@@ -250,19 +277,13 @@ impl Poly {
         }
         hlen -= 1; // drop duplicate start point
 
-        if hlen <= MAX_VERTS {
+        if hlen <= 8 {
             let mut out = Self::EMPTY;
             out.len = hlen as u8;
             out.verts[..hlen].copy_from_slice(&hull[..hlen]);
             return out;
         }
-        let reduced = reduce_hull_to_cap(hull[..hlen].to_vec());
-        let mut out = Self::EMPTY;
-        out.len = reduced.len() as u8;
-        for (i, &p) in reduced.iter().enumerate() {
-            out.verts[i] = p;
-        }
-        out
+        reduce_hull_small(&mut hull, hlen)
     }
 
     /// Soundly clip `self` against the half-plane `x * a + y * b >= c`.
@@ -275,7 +296,7 @@ impl Poly {
         }
         let a128 = a as i128;
         let b128 = b as i128;
-        let mut vals = [0i128; MAX_VERTS];
+        let mut vals = [0i128; 8];
         let mut all_in = true;
         let mut any_in = false;
         for i in 0..n {
@@ -294,20 +315,29 @@ impl Poly {
             return Self::EMPTY;
         }
 
-        let mut pts = Vec::with_capacity(n + 8);
+        let mut pts = [[0i32; 2]; 40];
+        let mut plen = 0usize;
         for i in 0..n {
             if vals[i] >= 0 {
-                pts.push(self.verts[i]);
+                pts[plen] = self.verts[i];
+                plen += 1;
             }
             if n >= 2 {
                 let j = (i + 1) % n;
                 if (vals[i] >= 0) != (vals[j] >= 0) {
-                    emit_crossing_cell(self.verts[i], vals[i], self.verts[j], vals[j], &mut pts);
+                    emit_crossing_cell_arr(
+                        self.verts[i],
+                        vals[i],
+                        self.verts[j],
+                        vals[j],
+                        &mut pts,
+                        &mut plen,
+                    );
                 }
             }
         }
 
-        let cand = Self::from_points(&pts);
+        let cand = Self::from_points_small(&pts[..plen]);
         if cand.is_empty() || force_update {
             return cand;
         }
@@ -332,14 +362,25 @@ impl Poly {
 
     /// Soundly take the convex hull of a non-empty slice of polygons (reduced to <= 8 vertices).
     pub fn convex_union(polys: &[Self]) -> Self {
-        let mut pts = Vec::with_capacity(polys.len() * 8);
+        let total: usize = polys.iter().map(|p| p.len as usize).sum();
+        if total == 0 {
+            return Self::EMPTY;
+        }
+        if total <= 40 {
+            let mut pts = [[0i32; 2]; 40];
+            let mut plen = 0usize;
+            for p in polys {
+                let l = p.len as usize;
+                pts[plen..plen + l].copy_from_slice(&p.verts[..l]);
+                plen += l;
+            }
+            return Self::from_points_small(&pts[..plen]);
+        }
+        let mut pts = Vec::with_capacity(total);
         for p in polys {
             for &v in p.vertices() {
                 pts.push(v);
             }
-        }
-        if pts.is_empty() {
-            return Self::EMPTY;
         }
         Self::from_points(&pts)
     }
@@ -398,12 +439,12 @@ pub struct UnionClipper {
     xmax: i64,
     ymin: i64,
     ymax: i64,
-    all_mask: u16,
-    covered_mask: u16,
-    fwd_num: [i64; MAX_VERTS],
-    fwd_den: [i64; MAX_VERTS],
-    bwd_num: [i64; MAX_VERTS],
-    bwd_den: [i64; MAX_VERTS],
+    all_mask: u8,
+    covered_mask: u8,
+    fwd_num: [i64; 8],
+    fwd_den: [i64; 8],
+    bwd_num: [i64; 8],
+    bwd_den: [i64; 8],
 }
 
 impl UnionClipper {
@@ -415,7 +456,7 @@ impl UnionClipper {
             let (x0, x1, y0, y1) = poly.bbox();
             (x0 as i64, x1 as i64, y0 as i64, y1 as i64)
         };
-        let all_mask = ((1u32 << poly.len) - 1) as u16;
+        let all_mask = ((1u16 << poly.len) - 1) as u8;
         Self {
             poly,
             xmin,
@@ -424,10 +465,10 @@ impl UnionClipper {
             ymax,
             all_mask,
             covered_mask: 0,
-            fwd_num: [0; MAX_VERTS],
-            fwd_den: [0; MAX_VERTS],
-            bwd_num: [0; MAX_VERTS],
-            bwd_den: [0; MAX_VERTS],
+            fwd_num: [0; 8],
+            fwd_den: [0; 8],
+            bwd_num: [0; 8],
+            bwd_den: [0; 8],
         }
     }
 
@@ -439,8 +480,8 @@ impl UnionClipper {
         if n == 0 {
             return true;
         }
-        let mut vals = [0i64; MAX_VERTS];
-        let mut hp_mask: u16 = 0;
+        let mut vals = [0i64; 8];
+        let mut hp_mask: u8 = 0;
         // Fast i64 path (valid whenever |a|, |b| <= 1e9 and |c| <= 2e18 — covers 100% of rays).
         if a.abs() <= 1_000_000_000 && b.abs() <= 1_000_000_000 && c.abs() <= 2_000_000_000_000_000_000 {
             let c64 = c as i64;
@@ -461,20 +502,20 @@ impl UnionClipper {
                     - c64;
                 vals[i] = v;
                 if v >= 0 {
-                    hp_mask |= 1u16 << i;
+                    hp_mask |= 1u8 << i;
                 }
             }
         } else {
             let a128 = a as i128;
             let b128 = b as i128;
-            let mut vals128 = [0i128; MAX_VERTS];
+            let mut vals128 = [0i128; 8];
             for i in 0..n {
                 let v = (self.poly.verts[i][0] as i128) * a128
                     + (self.poly.verts[i][1] as i128) * b128
                     - c;
                 vals128[i] = v;
                 if v >= 0 {
-                    hp_mask |= 1u16 << i;
+                    hp_mask |= 1u8 << i;
                 }
             }
             if hp_mask == 0 {
@@ -506,7 +547,7 @@ impl UnionClipper {
             let cov = self.covered_mask;
             for i in 0..n {
                 let j = (i + 1) % n;
-                if ((cov & (1u16 << i)) != 0) && ((cov & (1u16 << j)) != 0) {
+                if ((cov & (1u8 << i)) != 0) && ((cov & (1u8 << j)) != 0) {
                     continue;
                 }
                 let vi = vals[i];
@@ -551,10 +592,10 @@ impl UnionClipper {
         if self.covered_mask == self.all_mask {
             return self.poly;
         }
-        let mut pts = [[0i32; 2]; 80];
+        let mut pts = [[0i32; 2]; 40];
         let mut plen = 0usize;
         for i in 0..n {
-            if (self.covered_mask & (1u16 << i)) != 0 {
+            if (self.covered_mask & (1u8 << i)) != 0 {
                 pts[plen] = self.poly.verts[i];
                 plen += 1;
             }
@@ -562,8 +603,8 @@ impl UnionClipper {
         if n >= 2 {
             for i in 0..n {
                 let j = (i + 1) % n;
-                let ci = (self.covered_mask & (1u16 << i)) != 0;
-                let cj = (self.covered_mask & (1u16 << j)) != 0;
+                let ci = (self.covered_mask & (1u8 << i)) != 0;
+                let cj = (self.covered_mask & (1u8 << j)) != 0;
                 if ci && !cj && self.fwd_den[i] > 0 {
                     emit_frac_cell_arr(
                         self.poly.verts[i],
@@ -600,36 +641,89 @@ fn emit_frac_cell_arr(
     b: [i32; 2],
     num: i128,
     den: i128,
-    out: &mut [[i32; 2]; 80],
+    out: &mut [[i32; 2]; 40],
     len: &mut usize,
 ) {
-    let dx_num = num * ((b[0] - a[0]) as i128);
-    let dy_num = num * ((b[1] - a[1]) as i128);
+    debug_assert!(num > 0 && den > 0);
+    let dx = (b[0] as i64) - (a[0] as i64);
+    let dy = (b[1] as i64) - (a[1] as i64);
+    let u_num = num as u128;
+    let u_den = den as u128;
 
-    let fx = a[0] + dx_num.div_euclid(den) as i32;
-    let rx = dx_num.rem_euclid(den);
-    let fy = a[1] + dy_num.div_euclid(den) as i32;
-    let ry = dy_num.rem_euclid(den);
-
-    let mut push = |p: [i32; 2]| {
-        out[*len] = p;
-        *len += 1;
+    let (fx, rx_zero) = if dx == 0 {
+        (a[0], true)
+    } else {
+        let prod = u_num.wrapping_mul(dx.unsigned_abs() as u128);
+        let q = (prod / u_den) as i32;
+        let r = prod % u_den;
+        if dx > 0 {
+            (a[0] + q, r == 0)
+        } else if r == 0 {
+            (a[0] - q, true)
+        } else {
+            (a[0] - q - 1, false)
+        }
     };
-    match (rx == 0, ry == 0) {
-        (true, true) => push([fx, fy]),
+    let (fy, ry_zero) = if dy == 0 {
+        (a[1], true)
+    } else {
+        let prod = u_num.wrapping_mul(dy.unsigned_abs() as u128);
+        let q = (prod / u_den) as i32;
+        let r = prod % u_den;
+        if dy > 0 {
+            (a[1] + q, r == 0)
+        } else if r == 0 {
+            (a[1] - q, true)
+        } else {
+            (a[1] - q - 1, false)
+        }
+    };
+
+    match (rx_zero, ry_zero) {
+        (true, true) => {
+            out[*len] = [fx, fy];
+            *len += 1;
+        }
         (true, false) => {
-            push([fx, fy]);
-            push([fx, fy + 1]);
+            if dx == 0 {
+                out[*len] = [fx, if dy > 0 { fy + 1 } else { fy }];
+                *len += 1;
+            } else {
+                out[*len] = [fx, fy];
+                out[*len + 1] = [fx, fy + 1];
+                *len += 2;
+            }
         }
         (false, true) => {
-            push([fx, fy]);
-            push([fx + 1, fy]);
+            if dy == 0 {
+                out[*len] = [if dx > 0 { fx + 1 } else { fx }, fy];
+                *len += 1;
+            } else {
+                out[*len] = [fx, fy];
+                out[*len + 1] = [fx + 1, fy];
+                *len += 2;
+            }
         }
         (false, false) => {
-            push([fx, fy]);
-            push([fx + 1, fy]);
-            push([fx, fy + 1]);
-            push([fx + 1, fy + 1]);
+            // Since `a` is already in `out`, X = a + (num/den)*(b-a) lies strictly inside
+            // either triangle (a, c1, far) or (a, c2, far) of the 1x1 cell [fx,fx+1]x[fy,fy+1].
+            let far_x = fx + if dx > 0 { 1 } else { 0 };
+            let far_y = fy + if dy > 0 { 1 } else { 0 };
+            let near_x = fx + if dx > 0 { 0 } else { 1 };
+            let near_y = fy + if dy > 0 { 0 } else { 1 };
+            let c1 = [near_x, far_y];
+            let c2 = [far_x, near_y];
+            let vfx = (far_x as i64) - (a[0] as i64);
+            let vfy = (far_y as i64) - (a[1] as i64);
+            let s_x = vfx * dy - vfy * dx;
+            let s_c1 = vfx * ((c1[1] as i64) - (a[1] as i64)) - vfy * ((c1[0] as i64) - (a[0] as i64));
+            out[*len] = [far_x, far_y];
+            out[*len + 1] = if (s_x >= 0 && s_c1 >= 0) || (s_x <= 0 && s_c1 <= 0) {
+                c1
+            } else {
+                c2
+            };
+            *len += 2;
         }
     }
 }
@@ -644,55 +738,237 @@ pub fn is_strictly_tighter(cand: &Poly, old: &Poly) -> bool {
     cand.bbox_perim() < old.bbox_perim()
 }
 
-/// Emit the integer corners of the 1x1 grid cell containing the exact intersection point X
-/// of segment (p1, p2) with the zero-level set of a linear function having values v1, v2
-/// (opposite signs, one >= 0 and one < 0).
 #[inline]
-fn emit_crossing_cell(p1: [i32; 2], v1: i128, p2: [i32; 2], v2: i128, out: &mut Vec<[i32; 2]>) {
+fn emit_crossing_cell_arr(
+    p1: [i32; 2],
+    v1: i128,
+    p2: [i32; 2],
+    v2: i128,
+    out: &mut [[i32; 2]; 40],
+    len: &mut usize,
+) {
     let (a, va, b, vb) = if v1 >= 0 {
         (p1, v1, p2, v2)
     } else {
         (p2, v2, p1, v1)
     };
     if va == 0 {
-        // Exact intersection is vertex `a` itself (already included).
         return;
     }
-    let num = va; // > 0
-    let den = va - vb; // > num > 0
-    let dx_num = num * ((b[0] - a[0]) as i128);
-    let dy_num = num * ((b[1] - a[1]) as i128);
+    emit_frac_cell_arr(a, b, va, va - vb, out, len);
+}
 
-    let fx = a[0] + dx_num.div_euclid(den) as i32;
-    let rx = dx_num.rem_euclid(den);
-    let fy = a[1] + dy_num.div_euclid(den) as i32;
-    let ry = dy_num.rem_euclid(den);
-
-    match (rx == 0, ry == 0) {
-        (true, true) => out.push([fx, fy]),
-        (true, false) => {
-            out.push([fx, fy]);
-            out.push([fx, fy + 1]);
+/// Stack-based Andrew's monotone chain convex hull for <= 44 points.
+fn convex_hull_stack(pts: &mut [[i32; 2]; 44], mut n: usize, out: &mut [[i32; 2]; 44]) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    for i in 1..n {
+        let key = pts[i];
+        let mut j = i;
+        while j > 0 && pts[j - 1] > key {
+            pts[j] = pts[j - 1];
+            j -= 1;
         }
-        (false, true) => {
-            out.push([fx, fy]);
-            out.push([fx + 1, fy]);
-        }
-        (false, false) => {
-            out.push([fx, fy]);
-            out.push([fx + 1, fy]);
-            out.push([fx, fy + 1]);
-            out.push([fx + 1, fy + 1]);
+        pts[j] = key;
+    }
+    let mut u = 1usize;
+    for i in 1..n {
+        if pts[i] != pts[u - 1] {
+            pts[u] = pts[i];
+            u += 1;
         }
     }
+    n = u;
+    if n <= 2 {
+        out[..n].copy_from_slice(&pts[..n]);
+        return n;
+    }
+    let mut hlen = 0usize;
+    for i in 0..n {
+        let pt = pts[i];
+        while hlen >= 2 && cross(out[hlen - 2], out[hlen - 1], pt) <= 0 {
+            hlen -= 1;
+        }
+        out[hlen] = pt;
+        hlen += 1;
+    }
+    let lower_len = hlen;
+    for i in (0..n - 1).rev() {
+        let pt = pts[i];
+        while hlen > lower_len && cross(out[hlen - 2], out[hlen - 1], pt) <= 0 {
+            hlen -= 1;
+        }
+        out[hlen] = pt;
+        hlen += 1;
+    }
+    hlen - 1
+}
+
+/// Zero-allocation stack-based hull reduction from `hlen` (<= 44) vertices down to <= 8 vertices,
+/// soundly containing the input CCW convex hull.
+fn reduce_hull_small(hull: &mut [[i32; 2]; 44], mut m: usize) -> Poly {
+    const COORD_LIMIT: i64 = 500_000_000;
+    let mut tmp = [[0i32; 2]; 44];
+    let mut next_hull = [[0i32; 2]; 44];
+
+    while m > 8 {
+        let mut best_idx: Option<usize> = None;
+        let mut best_apex: [i32; 2] = [0, 0];
+        let mut best_area: i64 = i64::MAX;
+
+        for i in 0..m {
+            let v0 = hull[(i + m - 1) % m];
+            let v1 = hull[i];
+            let v2 = hull[(i + 1) % m];
+            let v3 = hull[(i + 2) % m];
+
+            let d1x = (v1[0] as i64) - (v0[0] as i64);
+            let d1y = (v1[1] as i64) - (v0[1] as i64);
+            let d2x = (v3[0] as i64) - (v2[0] as i64);
+            let d2y = (v3[1] as i64) - (v2[1] as i64);
+
+            let det = d1x * d2y - d1y * d2x;
+            if det <= 0 {
+                continue;
+            }
+            let e12x = (v2[0] as i64) - (v1[0] as i64);
+            let e12y = (v2[1] as i64) - (v1[1] as i64);
+            let nt = e12x * d2y - e12y * d2x;
+            if nt <= 0 {
+                continue;
+            }
+
+            let det128 = det as i128;
+            let nt128 = nt as i128;
+            let wx_num = (v1[0] as i128).wrapping_mul(det128) + nt128.wrapping_mul(d1x as i128);
+            let wy_num = (v1[1] as i128).wrapping_mul(det128) + nt128.wrapping_mul(d1y as i128);
+            let mut chosen: Option<[i32; 2]> = None;
+
+            let fx128 = wx_num.div_euclid(det128);
+            let fy128 = wy_num.div_euclid(det128);
+            if fx128.abs() <= COORD_LIMIT as i128 && fy128.abs() <= COORD_LIMIT as i128 {
+                let fx = fx128 as i64;
+                let fy = fy128 as i64;
+                let mut best_corner_area = i64::MAX;
+                for ox in 0..=1i64 {
+                    for oy in 0..=1i64 {
+                        let cx = fx + ox;
+                        let cy = fy + oy;
+                        let c1 = d1x * (cy - v0[1] as i64) - d1y * (cx - v0[0] as i64);
+                        let c2 = d2x * (cy - v2[1] as i64) - d2y * (cx - v2[0] as i64);
+                        if c1 <= 0 && c2 <= 0 {
+                            let area = ((v1[0] as i64 - cx) * (v2[1] as i64 - cy)
+                                - (v1[1] as i64 - cy) * (v2[0] as i64 - cx))
+                                .abs();
+                            if area < best_corner_area {
+                                best_corner_area = area;
+                                chosen = Some([cx as i32, cy as i32]);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if chosen.is_none() {
+                let l1 = (d1x.abs() + d1y.abs()) as i128;
+                let l2 = (d2x.abs() + d2y.abs()) as i128;
+                let sx_num = wx_num + l2.wrapping_mul(d1x as i128) - l1.wrapping_mul(d2x as i128);
+                let sy_num = wy_num + l2.wrapping_mul(d1y as i128) - l1.wrapping_mul(d2y as i128);
+                let cx128 = sx_num.div_euclid(det128);
+                let cy128 = sy_num.div_euclid(det128);
+                if cx128.abs() <= COORD_LIMIT as i128 && cy128.abs() <= COORD_LIMIT as i128 {
+                    let cx = cx128 as i64;
+                    let cy = cy128 as i64;
+                    let c1 = d1x * (cy - v0[1] as i64) - d1y * (cx - v0[0] as i64);
+                    let c2 = d2x * (cy - v2[1] as i64) - d2y * (cx - v2[0] as i64);
+                    if c1 <= 0 && c2 <= 0 {
+                        chosen = Some([cx as i32, cy as i32]);
+                    }
+                }
+            }
+
+            if let Some(apex) = chosen {
+                let area = ((v1[0] as i64 - apex[0] as i64) * (v2[1] as i64 - apex[1] as i64)
+                    - (v1[1] as i64 - apex[1] as i64) * (v2[0] as i64 - apex[0] as i64))
+                    .abs();
+                if area < best_area {
+                    best_area = area;
+                    best_idx = Some(i);
+                    best_apex = apex;
+                }
+            }
+        }
+
+        if let Some(i) = best_idx {
+            let j = (i + 1) % m;
+            // Fast in-place O(m) splice without re-sorting when replacing [i, j] by best_apex
+            // preserves strict CCW convexity (true in >99% of cases)!
+            let prev = (i + m - 1) % m;
+            let next = (j + 1) % m;
+            let prev2 = (prev + m - 1) % m;
+            let next2 = (next + 1) % m;
+            if m >= 5
+                && cross(hull[prev2], hull[prev], best_apex) > 0
+                && cross(hull[prev], best_apex, hull[next]) > 0
+                && cross(best_apex, hull[next], hull[next2]) > 0
+            {
+                if j == 0 {
+                    // Wrap-around: i == m-1, j == 0. Put best_apex at slot 0 and drop slot m-1.
+                    hull[0] = best_apex;
+                } else {
+                    hull[i] = best_apex;
+                    // Shift hull[j+1..m] left by 1
+                    for k in j..(m - 1) {
+                        hull[k] = hull[k + 1];
+                    }
+                }
+                m -= 1;
+                continue;
+            }
+            let mut nlen = 0usize;
+            for k in 0..m {
+                if k != i && k != j {
+                    tmp[nlen] = hull[k];
+                    nlen += 1;
+                }
+            }
+            tmp[nlen] = best_apex;
+            nlen += 1;
+            let nh = convex_hull_stack(&mut tmp, nlen, &mut next_hull);
+            if nh < m {
+                hull[..nh].copy_from_slice(&next_hull[..nh]);
+                m = nh;
+                continue;
+            }
+        }
+
+        // Ultimate 100% sound fallback: axis-aligned bounding box (<= 4 vertices).
+        let mut xmin = hull[0][0];
+        let mut xmax = xmin;
+        let mut ymin = hull[0][1];
+        let mut ymax = ymin;
+        for &[x, y] in &hull[1..m] {
+            xmin = xmin.min(x);
+            xmax = xmax.max(x);
+            ymin = ymin.min(y);
+            ymax = ymax.max(y);
+        }
+        return Poly::from_box(xmin, xmax, ymin, ymax);
+    }
+
+    let mut out = Poly::EMPTY;
+    out.len = m as u8;
+    out.verts[..m].copy_from_slice(&hull[..m]);
+    out
 }
 
 #[inline]
-fn cross(o: [i32; 2], a: [i32; 2], b: [i32; 2]) -> i128 {
-    let ax = (a[0] - o[0]) as i128;
-    let ay = (a[1] - o[1]) as i128;
-    let bx = (b[0] - o[0]) as i128;
-    let by = (b[1] - o[1]) as i128;
+fn cross(o: [i32; 2], a: [i32; 2], b: [i32; 2]) -> i64 {
+    let ax = (a[0] as i64) - (o[0] as i64);
+    let ay = (a[1] as i64) - (o[1] as i64);
+    let bx = (b[0] as i64) - (o[0] as i64);
+    let by = (b[1] as i64) - (o[1] as i64);
     ax * by - ay * bx
 }
 
@@ -730,12 +1006,12 @@ pub fn convex_hull(pts: &[[i32; 2]]) -> Vec<[i32; 2]> {
     lower
 }
 
-/// Soundly reduce a strictly convex CCW integer hull with > MAX_VERTS vertices to <= MAX_VERTS vertices,
+/// Soundly reduce a strictly convex CCW integer hull with > 8 vertices to <= 8 vertices,
 /// guaranteeing the output polygon CONTAINS the input hull.
-fn reduce_hull_to_cap(mut hull: Vec<[i32; 2]>) -> Vec<[i32; 2]> {
+fn reduce_hull_to_8(mut hull: Vec<[i32; 2]>) -> Vec<[i32; 2]> {
     const COORD_LIMIT: i128 = 500_000_000;
 
-    while hull.len() > MAX_VERTS {
+    while hull.len() > 8 {
         let m = hull.len();
         let mut best_idx: Option<usize> = None;
         let mut best_apex: [i32; 2] = [0, 0];
