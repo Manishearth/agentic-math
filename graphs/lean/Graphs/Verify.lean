@@ -118,6 +118,23 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.p2_turan18_connected_is_star_or_triangle
 #print axioms Graphs.Conway99.f18_pairwise_incomparable
 #print axioms Graphs.Conway99.disj_l23_cnDisj_mem_vRem
+#print axioms Graphs.Conway99.k15_implies_k16
+#print axioms Graphs.Conway99.k15_0_implies_k16_0
+#print axioms Graphs.Conway99.card_survivor19Id
+#print axioms Graphs.Conway99.survivor19Graph_edge_card
+#print axioms Graphs.Conway99.survivor19_edge_histogram
+#print axioms Graphs.Conway99.survivor19Graph_pairwise_noniso
+#print axioms Graphs.Conway99.survivor19Graph_avoidsF19
+#print axioms Graphs.Conway99.p2_turan19_classification
+#print axioms Graphs.Conway99.avoidsF19_iff_exists_survivor19
+#print axioms Graphs.Conway99.p2_turan19_star_or_k3_or_2k2
+#print axioms Graphs.Conway99.p2_turan19_edge_le_four
+#print axioms Graphs.Conway99.p2_turan19_maxDeg_le_four
+#print axioms Graphs.Conway99.p2_turan19_unique_max_edge_k14
+#print axioms Graphs.Conway99.f19_pairwise_incomparable
+#print axioms Graphs.Conway99.l23PairGraph_contains_k15_iff_contains_k16
+#print axioms Graphs.Conway99.l23PairGraph_avoids_k15_of_avoids_k16
+#print axioms Graphs.Conway99.l23PairGraph_avoidsF19_of_avoidsF18_and_k16
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
