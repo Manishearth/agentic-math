@@ -37,10 +37,17 @@ pub fn verify_witness(
 mod tests {
     use super::*;
     use crate::fixed::{
-        circumradius_bounds, circumradius_lower_chord, div_ceil, div_floor, isqrt_ceil,
-        isqrt_floor, ray_half_width_lo, sqrt_one_plus_t2, steep_penalty_ceil, SCALE,
+        circumradius_bounds, circumradius_lower_chord, compute_bow_ceil, div_ceil, div_ceil_pow2,
+        div_ceil_pow2_i64, div_ceil_scale, div_floor, div_floor_pow2, div_floor_pow2_i64,
+        div_floor_scale, inv_t_bounds, isqrt_ceil, isqrt_floor, mul_inv_t_ceil, mul_inv_t_ceil_i64,
+        mul_inv_t_floor, mul_inv_t_floor_i64, ray_half_width_lo, sqrt_one_plus_t2,
+        steep_penalty_ceil, steep_penalty_fast, HALF_SCALE, SCALE,
     };
-    use crate::geometry::{eval_cone_bounds, A9, B9, D4_ELEMENTS, DET8, RAY_LEN100};
+    use crate::geometry::{
+        eval_cone_bounds, eval_cone_bounds_fast, CompiledWitness, SlopeCone, A9, B9, D4_ELEMENTS,
+        DET8, LOG_A9, LOG_DET8,
+    };
+    use crate::verify::{build_step6_1d_charts, exact_ray_curvature_penalty};
     use crate::witness::{SegmentWitness, SelectorWitness};
 
     #[test]
@@ -56,6 +63,121 @@ mod tests {
                 } else {
                     assert_eq!(ce, fl + 1);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn test_pow2_and_scale_shift_exactness() {
+        for sh in [0u32, 1, 2, 3, 7, 8, 18, 40, 43] {
+            let b = 1i128 << sh;
+            let samples = [
+                -3 * b - 1,
+                -3 * b,
+                -3 * b + 1,
+                -b - 1,
+                -b,
+                -b + 1,
+                -1,
+                0,
+                1,
+                b - 1,
+                b,
+                b + 1,
+                3 * b - 1,
+                3 * b,
+                3 * b + 1,
+            ];
+            for a in samples {
+                assert_eq!(div_floor_pow2(a, sh), div_floor(a, b), "floor pow2 mismatch a={a} sh={sh}");
+                assert_eq!(div_ceil_pow2(a, sh), div_ceil(a, b), "ceil pow2 mismatch a={a} sh={sh}");
+                if sh <= 43 {
+                    let a64 = a as i64;
+                    assert_eq!(div_floor_pow2_i64(a64, sh) as i128, div_floor(a, b));
+                    assert_eq!(div_ceil_pow2_i64(a64, sh) as i128, div_ceil(a, b));
+                }
+                if sh == 40 {
+                    assert_eq!(div_floor_scale(a), div_floor(a, SCALE));
+                    assert_eq!(div_ceil_scale(a), div_ceil(a, SCALE));
+                }
+            }
+        }
+        // Verify lookup tables match exact powers of two.
+        for k in 0..8 {
+            assert_eq!(1i128 << LOG_A9[k], A9[k]);
+            assert_eq!(1i128 << LOG_DET8[k], DET8[k]);
+        }
+    }
+
+    #[test]
+    fn test_inv_t_and_bow_ceil_exact_soundness() {
+        let t_samples = [
+            SCALE / 128,
+            SCALE / 128 + 137,
+            SCALE / 64 + 99991,
+            SCALE / 17,
+            SCALE / 3,
+            SCALE - 1,
+            SCALE,
+        ];
+        let num_samples = [
+            -12 * SCALE - 7,
+            -HALF_SCALE - 1,
+            -1,
+            0,
+            1,
+            HALF_SCALE + 3,
+            15 * SCALE + 19,
+        ];
+        for &t_s in &t_samples {
+            let (ilo, ihi) = inv_t_bounds(t_s);
+            for &num in &num_samples {
+                let exact_fl = div_floor(num * SCALE, t_s);
+                let exact_ce = div_ceil(num * SCALE, t_s);
+                let fast_fl = mul_inv_t_floor(num, ilo, ihi, t_s);
+                let fast_ce = mul_inv_t_ceil(num, ilo, ihi, t_s);
+                assert!(fast_fl <= exact_fl, "mul_inv_t_floor unsound: {fast_fl} > {exact_fl}");
+                assert!(fast_ce >= exact_ce, "mul_inv_t_ceil unsound: {fast_ce} < {exact_ce}");
+                assert!(exact_fl - fast_fl <= 1, "mul_inv_t_floor too loose: diff={}", exact_fl - fast_fl);
+                assert!(fast_ce - exact_ce <= 1, "mul_inv_t_ceil too loose: diff={}", fast_ce - exact_ce);
+                assert_eq!(mul_inv_t_floor_i64(num as i64, ilo as i64, ihi as i64), fast_fl);
+                assert_eq!(mul_inv_t_ceil_i64(num as i64, ilo as i64, ihi as i64), fast_ce);
+            }
+        }
+
+        // Verify bow_ceil + steep_penalty_fast >= true rational penalty across all regimes.
+        let slabs = [
+            (SCALE / 128, SCALE / 128 + SCALE / 512),
+            (SCALE / 64, SCALE / 32),
+            (SCALE / 16, SCALE / 8),
+            (SCALE / 2, SCALE),
+        ];
+        for (t0, t1) in slabs {
+            let dt = t1 - t0;
+            let bow = compute_bow_ceil(dt, t0);
+            let bow64 = bow.and_then(|b| i64::try_from(b).ok());
+            assert!(bow.is_some());
+            assert!(bow64.is_some());
+            for &n_s in &[0i128, 1, HALF_SCALE, 3 * SCALE + 17, 12 * SCALE] {
+                let p_fast = steep_penalty_fast(n_s, bow64, bow, dt, t0);
+                // Exact BigInt lower bound on true real penalty * SCALE:
+                let num = num_bigint::BigInt::from(n_s)
+                    * num_bigint::BigInt::from(dt)
+                    * num_bigint::BigInt::from(dt)
+                    * num_bigint::BigInt::from(SCALE);
+                let den = num_bigint::BigInt::from(4)
+                    * num_bigint::BigInt::from(t0)
+                    * num_bigint::BigInt::from(t0)
+                    * num_bigint::BigInt::from(t0);
+                assert!(
+                    num_bigint::BigInt::from(p_fast) * &den >= num,
+                    "steep_penalty_fast unsound for t0={t0}, dt={dt}, n={n_s}"
+                );
+                let p_ref = steep_penalty_ceil(n_s, dt, t0);
+                assert!(
+                    (p_fast - p_ref).abs() <= 4,
+                    "steep_penalty_fast diverged from reference: fast={p_fast} ref={p_ref}"
+                );
             }
         }
     }
@@ -102,25 +224,30 @@ mod tests {
 
     #[test]
     fn test_14_ray_cone_interpolation_and_continuity() {
-        // Verify exact ray values and continuity across all 8 cones in Quadrant I.
+        // Verify exact ray values and continuity across all 8 cones in Quadrant I,
+        // plus exact bit-for-bit equality between shift and non-shift cone paths.
         let f9: [i128; 9] = [0, -32, 16, -24, 48, 12, -40, 28, 0];
         let shift_den = 128i128;
 
         for k in 0..8 {
-            // Left ray of cone k: (A9[k], B9[k])
             let (l_lo, l_hi) = eval_cone_bounds(&f9, shift_den, k, A9[k] * SCALE, B9[k] * SCALE);
             let expected_l = (f9[k] * SCALE) / shift_den;
             assert_eq!(l_lo, expected_l);
             assert_eq!(l_hi, expected_l);
 
-            // Right ray of cone k: (A9[k+1], B9[k+1])
             let (r_lo, r_hi) =
                 eval_cone_bounds(&f9, shift_den, k, A9[k + 1] * SCALE, B9[k + 1] * SCALE);
             let expected_r = (f9[k + 1] * SCALE) / shift_den;
             assert_eq!(r_lo, expected_r);
             assert_eq!(r_hi, expected_r);
 
-            // Verify determinant positivity
+            // Check interior point matches shift vs general division path identically.
+            let vx = (A9[k] + A9[k + 1]) * HALF_SCALE + 13;
+            let vy = (B9[k] + B9[k + 1]) * HALF_SCALE + 7;
+            let a = eval_cone_bounds_fast(&f9, shift_den, Some(7), k, vx, vy);
+            let b = eval_cone_bounds_fast(&f9, shift_den, None, k, vx, vy);
+            assert_eq!(a, b);
+
             assert_eq!(DET8[k], A9[k] * B9[k + 1] - B9[k] * A9[k + 1]);
             assert!(DET8[k] > 0);
         }
@@ -156,24 +283,33 @@ mod tests {
             }
         }
 
-        // 2. Check ray curvature penalties against dense sampling on every slab and every ray.
-        for (t0, t1) in slabs {
-            let dt = t1 - t0;
-            let dt2 = div_ceil(dt * dt, SCALE);
-            let bend = (2 * t1).min(div_ceil(65 * SCALE, 100));
-            let b_dt2 = div_ceil(bend * dt2, SCALE);
+        // 2. Check exact zero-penalty concavity & `k = 4` chord bound against dense sampling
+        // on EVERY cone (including sub-intervals below and above `1/sqrt(2)` in C3)!
+        let ray_test_intervals = [
+            (0, SCALE / 8, SlopeCone::C0),
+            (SCALE / 128, SCALE / 8, SlopeCone::C0),
+            (SCALE / 8, SCALE / 4, SlopeCone::C1),
+            (SCALE / 4, SCALE / 2, SlopeCone::C2),
+            (SCALE / 2, (SCALE * 7) / 10, SlopeCone::C3),
+            ((SCALE * 7) / 10, SCALE, SlopeCone::C3),
+            (SCALE / 2, SCALE, SlopeCone::C3),
+        ];
+        for (t0, t1, cone) in ray_test_intervals {
             let (_, r0_hi) = sqrt_one_plus_t2(t0);
             let (_, r1_hi) = sqrt_one_plus_t2(t1);
 
             for k in 1..=7 {
-                let pen = div_ceil(RAY_LEN100[k] * b_dt2, 800 * A9[k]);
+                let pen = exact_ray_curvature_penalty(k, t0, t1, cone);
+                if k != 4 || cone != SlopeCone::C3 {
+                    assert_eq!(pen, 0, "ray k={k} on {:?} must have 0 curvature penalty", cone);
+                }
                 let (h0_0, h1_0) = ray_half_width_lo(A9[k], B9[k], t0, r0_hi);
                 let (h0_1, h1_1) = ray_half_width_lo(A9[k], B9[k], t1, r1_hi);
                 let a = A9[k] as f64;
                 let b = B9[k] as f64;
 
-                for step in 0..=32 {
-                    let lam = step as f64 / 32.0;
+                for step in 0..=64 {
+                    let lam = step as f64 / 64.0;
                     let t = ((1.0 - lam) * (t0 as f64) + lam * (t1 as f64)) / s_f;
                     let r = (1.0 + t * t).sqrt();
                     let h0_true = (a + b * t + (b - a * t).abs()) / (2.0 * a * r);
@@ -181,31 +317,52 @@ mod tests {
 
                     let h0_chord = ((1.0 - lam) * ((h0_0 - pen) as f64) + lam * ((h0_1 - pen) as f64)) / s_f;
                     let h1_chord = ((1.0 - lam) * ((h1_0 - pen) as f64) + lam * ((h1_1 - pen) as f64)) / s_f;
-                    assert!(h0_chord <= h0_true + 1e-14, "H0 penalty unsound at k={k}, t={t}");
-                    assert!(h1_chord <= h1_true + 1e-14, "H1 penalty unsound at k={k}, t={t}");
+                    assert!(
+                        h0_chord <= h0_true + 1e-14,
+                        "H0 exact bound unsound at k={k}, cone={:?}, t={t}: {h0_chord} > {h0_true}",
+                        cone
+                    );
+                    assert!(
+                        h1_chord <= h1_true + 1e-14,
+                        "H1 exact bound unsound at k={k}, cone={:?}, t={t}: {h1_chord} > {h1_true}",
+                        cone
+                    );
                 }
             }
         }
 
-        // 3. Check steep curvature penalty on (1/16, 1/8] for sample A values.
-        let t0 = SCALE / 16;
-        let t1 = SCALE / 8;
-        let dt = t1 - t0;
-        let (_, r1_hi) = sqrt_one_plus_t2(t1);
-        for &a_val in &[-0.4f64, 0.0, 0.25, 0.6] {
-            let a_s = (a_val * s_f) as i128;
-            let n_s = (a_s + div_ceil(r1_hi, 2)).max(0);
-            let pen = steep_penalty_ceil(n_s, dt, t0) as f64 / s_f;
+        // 3. Check tighter HALF_SCALE + per-iv multilinear steep curvature bound across ALL 4 slabs!
+        for (t0, t1) in slabs {
+            let dt = t1 - t0;
+            let bow = compute_bow_ceil(dt, t0);
+            let bow64 = bow.and_then(|b| i64::try_from(b).ok());
             let t0_f = t0 as f64 / s_f;
             let t1_f = t1 as f64 / s_f;
-            let g = |t: f64| (a_val + 0.5 * (1.0 + t * t).sqrt()) / t;
-            let g0 = g(t0_f) - pen;
-            let g1 = g(t1_f) - pen;
-            for step in 0..=32 {
-                let lam = step as f64 / 32.0;
-                let t = (1.0 - lam) * t0_f + lam * t1_f;
-                let chord = (1.0 - lam) * g0 + lam * g1;
-                assert!(chord <= g(t) + 1e-12, "steep penalty unsound at A={a_val}, t={t}");
+            for &(a0, a1) in &[(-0.7f64, -0.3), (-0.5, 0.5), (-0.2, 0.6), (0.0, 1.0)] {
+                let n0 = ((a0 * s_f) as i128 + HALF_SCALE).max(0);
+                let n1 = ((a1 * s_f) as i128 + HALF_SCALE).max(0);
+                let pen0 = steep_penalty_fast(n0, bow64, bow, dt, t0) as f64 / s_f;
+                let pen1 = steep_penalty_fast(n1, bow64, bow, dt, t0) as f64 / s_f;
+                let g = |a: f64, t: f64| (a + 0.5 * (1.0 + t * t).sqrt()) / t;
+                let c00 = g(a0, t0_f) - pen0;
+                let c01 = g(a0, t1_f) - pen0;
+                let c10 = g(a1, t0_f) - pen1;
+                let c11 = g(a1, t1_f) - pen1;
+                for iv_step in 0..=16 {
+                    let lv = iv_step as f64 / 16.0;
+                    let a_val = (1.0 - lv) * a0 + lv * a1;
+                    for it_step in 0..=16 {
+                        let lt = it_step as f64 / 16.0;
+                        let t = (1.0 - lt) * t0_f + lt * t1_f;
+                        let bilinear = (1.0 - lv) * ((1.0 - lt) * c00 + lt * c01)
+                            + lv * ((1.0 - lt) * c10 + lt * c11);
+                        assert!(
+                            bilinear <= g(a_val, t) + 1e-12,
+                            "per-iv HALF_SCALE steep bound unsound at t={t}, a={a_val}: {bilinear} > {}",
+                            g(a_val, t)
+                        );
+                    }
+                }
             }
         }
 
@@ -215,8 +372,8 @@ mod tests {
             let t = t_s as f64 / s_f;
             let r = (1.0 + t * t).sqrt();
             let cap = (1.0 + t) / (2.0 * r);
-            let b1 = div_floor(65535 * t_s, 262144) as f64 / s_f;
-            let b2 = ((SCALE / 2) - div_ceil(65 * t_s, 256)) as f64 / s_f;
+            let b1 = div_floor_pow2(65535 * t_s, 18) as f64 / s_f;
+            let b2 = (HALF_SCALE - div_ceil_pow2(65 * t_s, 8)) as f64 / s_f;
             assert!(b1 <= (r - 1.0) / (2.0 * t) + 1e-15);
             assert!(b2 <= (cap - 0.5) / t + 1e-15);
             let (cap_lo, cap_hi) = circumradius_bounds(t_s);
@@ -225,9 +382,53 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_grouped_compilation_and_merged_step6_charts() {
+        // Multi-piece witness sharing a single line with zero-shift + two chiral shift groups.
+        let w = SelectorWitness {
+            schema: "test".to_string(),
+            n: 2,
+            side_num: 15,
+            side_den: 8,
+            threshold_num: 1,
+            threshold_den: 1,
+            coord_denom: 64,
+            weight_denom: 1,
+            shift_denom: 128,
+            segments: vec![
+                SegmentWitness { h_num: 60, a_num: 56, b_num: 60, f_pos: [0; 7], f_neg: [0; 7], weight_num: 1 },
+                SegmentWitness { h_num: 60, a_num: 60, b_num: 64, f_pos: [0; 7], f_neg: [0; 7], weight_num: 1 },
+                SegmentWitness { h_num: 60, a_num: 58, b_num: 62, f_pos: [1, 0, -1, 0, 1, 0, -1], f_neg: [-1, 0, 1, 0, -1, 0, 1], weight_num: 1 },
+                SegmentWitness { h_num: 52, a_num: 58, b_num: 62, f_pos: [0; 7], f_neg: [0; 7], weight_num: 1 },
+            ],
+        };
+        let cw = CompiledWitness::compile(&w).expect("compile must succeed");
+        assert_eq!(cw.shift_log, Some(7));
+        assert_eq!(cw.lines.len(), 2);
+        // Height 60 line must place zero-shift group first (2 pieces) and chiral group second (1 piece).
+        let line60 = &cw.lines[1];
+        assert_eq!(line60.shifts.len(), 2);
+        assert!(line60.shifts[0].is_zero);
+        assert_eq!(line60.shifts[0].pieces.len(), 2);
+        assert!(!line60.shifts[1].is_zero);
+        assert_eq!(line60.shifts[1].pieces.len(), 1);
+
+        // Merged Step 6 charts must cover [1/2 + s_min*t, half_side_hi] with zero gaps
+        // and merge interior critical height `c` into `[c - t, c + t]`.
+        let (t_small, charts) = build_step6_1d_charts(&cw);
+        assert!(t_small > 0);
+        assert!(charts.iter().any(|ch| ch.a0 == ch.a1 && ch.b0 == -SCALE && ch.b1 == SCALE));
+        // Bisecting a merged `[c - t, c + t]` chart yields exact `[c - t, c]` and `[c, c + t]`.
+        let merged = charts
+            .iter()
+            .find(|ch| ch.a0 == ch.a1 && ch.b0 == -SCALE && ch.b1 == SCALE)
+            .unwrap();
+        let (l, r) = merged.bisect();
+        assert_eq!((l.a0, l.b0, l.a1, l.b1), (merged.a0, -SCALE, merged.a0, 0));
+        assert_eq!((r.a0, r.b0, r.a1, r.b1), (merged.a0, 0, merged.a0, SCALE));
+    }
+
     fn make_n2_witness(side_num: u64, side_den: u64, weight_num: u64, with_shifts: bool) -> SelectorWitness {
-        // Tiny segment centered at (L/2, L/2) on denominator 64:
-        // For side = 15/8 = 120/64, L/2 = 60/64, segment [58/64, 62/64] (length 4/64 = 1/16).
         let coord_denom = 64u64;
         let half_num = (side_num * coord_denom / (2 * side_den)) as i64;
         let f_pos = if with_shifts { [1, 0, -1, 0, 1, 0, -1] } else { [0; 7] };
@@ -255,8 +456,6 @@ mod tests {
 
     #[test]
     fn test_synthetic_n2_valid_proof_passes() {
-        // s(2) = 2, so L = 15/8 = 1.875 is a valid lower bound for n = 2.
-        // Total mass = 8 * 3 * (4/64) = 1.5 < 2.0, and every square claims weight 1.5 >= 1.0.
         let w = make_n2_witness(15, 8, 3, false);
         let res = verify_witness(&w, VerifyConfig { max_depth: 20, max_uncovered_report: 4, verbose: false })
             .expect("mass check should pass");
@@ -266,7 +465,6 @@ mod tests {
 
     #[test]
     fn test_synthetic_n2_nonzero_shifts_valid_passes() {
-        // Exercise the full 14-ray & `meets` clamp code path on a valid witness with nonzero shifts!
         let w = make_n2_witness(15, 8, 3, true);
         let res = verify_witness(&w, VerifyConfig { max_depth: 20, max_uncovered_report: 4, verbose: false })
             .expect("mass check should pass");
@@ -275,8 +473,58 @@ mod tests {
     }
 
     #[test]
+    fn test_active_list_freezing_multi_piece_valid_and_invalid() {
+        // Split the valid n=2 segment into 4 contiguous pieces on the same line (total length 4/64,
+        // weight 3 -> total mass 1.5 < 2.0) to exercise multi-piece grouping, active-list inheritance,
+        // and piece-level `base_acc` freezing down deep B&B trees!
+        let mut valid_segs = Vec::new();
+        for i in 0..4 {
+            valid_segs.push(SegmentWitness {
+                h_num: 60,
+                a_num: 58 + i,
+                b_num: 59 + i,
+                f_pos: [1, 0, -1, 0, 1, 0, -1],
+                f_neg: [-1, 0, 1, 0, -1, 0, 1],
+                weight_num: 3,
+            });
+        }
+        let w_valid = SelectorWitness {
+            schema: "test".to_string(),
+            n: 2,
+            side_num: 15,
+            side_den: 8,
+            threshold_num: 1,
+            threshold_den: 1,
+            coord_denom: 64,
+            weight_denom: 1,
+            shift_denom: 128,
+            segments: valid_segs.clone(),
+        };
+        let res_ok = verify_witness(
+            &w_valid,
+            VerifyConfig { max_depth: 20, max_uncovered_report: 4, verbose: false },
+        )
+        .expect("mass check passes");
+        assert!(res_ok.coverage.passed, "split valid shifted witness must pass");
+
+        // Same split witness at invalid side length L = 17/8 MUST still fail (freezing must not overcount!).
+        let mut w_bad = w_valid;
+        w_bad.side_num = 17;
+        for s in &mut w_bad.segments {
+            s.h_num = 68;
+            s.a_num += 8;
+            s.b_num += 8;
+        }
+        let res_bad = verify_witness(
+            &w_bad,
+            VerifyConfig { max_depth: 10, max_uncovered_report: 2, verbose: false },
+        )
+        .expect("mass check passes");
+        assert!(!res_bad.coverage.passed, "split invalid L=2.125 witness MUST fail");
+    }
+
+    #[test]
     fn test_negative_invalid_side_length_rejected() {
-        // L = 17/8 = 2.125 > 2: two unit squares DO fit in [0, 2.125]^2, so coverage MUST FAIL!
         let w = make_n2_witness(17, 8, 3, false);
         let res = verify_witness(&w, VerifyConfig { max_depth: 10, max_uncovered_report: 2, verbose: false })
             .expect("mass check passes (1.5 < 2), coverage must fail");
@@ -286,7 +534,6 @@ mod tests {
 
     #[test]
     fn test_negative_underweight_witness_rejected() {
-        // Same valid L = 15/8, but weight = 1 -> claimed weight = 0.5 < 1.0 -> MUST FAIL!
         let w = make_n2_witness(15, 8, 1, false);
         let res = verify_witness(&w, VerifyConfig { max_depth: 8, max_uncovered_report: 2, verbose: false })
             .expect("mass check passes (0.5 < 2), coverage must fail");
@@ -296,7 +543,6 @@ mod tests {
 
     #[test]
     fn test_negative_mass_exceeds_n_rejected() {
-        // weight = 4 -> total mass = 8 * 4 * (4/64) = 2.0 == n -> MUST FAIL mass check!
         let w = make_n2_witness(15, 8, 4, false);
         let err = w.check_mass_exact().expect_err("total_mass == n must be rejected");
         assert!(err.contains("mass bound failed"), "unexpected error: {err}");
@@ -304,9 +550,6 @@ mod tests {
 
     #[test]
     fn test_negative_chiral_asymmetry_rejected() {
-        // Same valid geometry and mass (1.5 < 2.0) as `test_synthetic_n2_valid_proof_passes`,
-        // but asymmetric chiral shifts (`f_pos != f_neg`) break odd/even `D_4` parity and miss
-        // coverage on the fundamental domain, so the verifier MUST reject it.
         let baseline = make_n2_witness(15, 8, 3, false);
         let base_res = verify_witness(
             &baseline,
@@ -329,10 +572,6 @@ mod tests {
 
     #[test]
     fn test_negative_step6_small_slope_rejected() {
-        // L = 15/8 = 1.875, L/2 = 480/512 = 0.9375.
-        // Place a single zero-shift segment at h = 223/512 = 0.435546875, so at y = L/2:
-        // |y - h| = 0.501953125 > 0.5 (missed as t -> 0+), yet < R(1/128) ≈ 0.50389.
-        // Total mass = 8 * 3 * (32/512) = 1.5 < 2.0; Slab 0 (0, 1/128] MUST reject it.
         let w = SelectorWitness {
             schema: "test".to_string(),
             n: 2,

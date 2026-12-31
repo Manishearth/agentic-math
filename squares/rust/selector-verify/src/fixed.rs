@@ -14,8 +14,25 @@ pub const SHIFT: u32 = 40;
 /// Fixed-point denominator `2^40 = 1_099_511_627_776`.
 pub const SCALE: i128 = 1i128 << SHIFT;
 
+/// Exact half of `SCALE` (`2^39`).
+pub const HALF_SCALE: i128 = SCALE >> 1;
+
+/// Bitmask `SCALE - 1` used for exact power-of-two ceiling shifts.
+pub const SCALE_MASK: i128 = SCALE - 1;
+
 /// Unsigned fixed-point denominator `2^40`.
 pub const SCALE_U128: u128 = 1u128 << SHIFT;
+
+/// Precision shift for precomputed `1/t` reciprocal bounds (`SCALE * 2^54 / t_s`).
+/// At `t >= 1/128`, `inv_t <= 2^61 < i64::MAX`, enabling single-instruction `i64 * i64 -> i128`
+/// hardware multiplies with zero `__muloti4` calls while keeping error within 1 ULP.
+pub const INV_T_SHIFT: u32 = 54;
+
+/// Numerator `SCALE * 2^INV_T_SHIFT = 2^94` for exact `1/t` reciprocal bounds.
+pub const INV_T_NUM: i128 = 1i128 << (SHIFT + INV_T_SHIFT);
+
+/// Bitmask `(1 << INV_T_SHIFT) - 1`.
+pub const INV_T_MASK: i128 = (1i128 << INV_T_SHIFT) - 1;
 
 /// Exact mathematical floor division `floor(a / b)` for `b > 0`.
 #[inline]
@@ -35,6 +52,108 @@ pub fn div_ceil(a: i128, b: i128) -> i128 {
     } else {
         q + 1
     }
+}
+
+/// Exact mathematical floor division `floor(a / 2^shift)` for `0 <= shift < 127`.
+///
+/// In Rust two's complement arithmetic, `a >> shift` equals `a.div_euclid(1 << shift)`
+/// for all positive, zero, and negative `a`.
+#[inline(always)]
+pub const fn div_floor_pow2(a: i128, shift: u32) -> i128 {
+    a >> shift
+}
+
+/// Exact mathematical ceiling division `ceil(a / 2^shift)` for `0 <= shift < 127`.
+#[inline(always)]
+pub const fn div_ceil_pow2(a: i128, shift: u32) -> i128 {
+    if shift == 0 {
+        a
+    } else {
+        (a + ((1i128 << shift) - 1)) >> shift
+    }
+}
+
+/// Exact `i64` mathematical floor division `floor(a / 2^shift)` for `0 <= shift < 63`.
+#[inline(always)]
+pub const fn div_floor_pow2_i64(a: i64, shift: u32) -> i64 {
+    a >> shift
+}
+
+/// Exact `i64` mathematical ceiling division `ceil(a / 2^shift)` for `0 <= shift < 63`.
+#[inline(always)]
+pub const fn div_ceil_pow2_i64(a: i64, shift: u32) -> i64 {
+    if shift == 0 {
+        a
+    } else {
+        (a + ((1i64 << shift) - 1)) >> shift
+    }
+}
+
+/// Exact mathematical floor division `floor(a / SCALE)`.
+#[inline(always)]
+pub const fn div_floor_scale(a: i128) -> i128 {
+    a >> SHIFT
+}
+
+/// Exact mathematical ceiling division `ceil(a / SCALE)`.
+#[inline(always)]
+pub const fn div_ceil_scale(a: i128) -> i128 {
+    (a + SCALE_MASK) >> SHIFT
+}
+
+/// Exact `(inv_lo, inv_hi)` bounds for `(SCALE * 2^INV_T_SHIFT) / t_s` (`t_s > 0`).
+#[inline]
+pub fn inv_t_bounds(t_s: i128) -> (i128, i128) {
+    debug_assert!(t_s > 0, "inv_t_bounds requires positive t_s");
+    (div_floor(INV_T_NUM, t_s), div_ceil(INV_T_NUM, t_s))
+}
+
+/// Zero-overflow single-instruction `i64 * i64 -> i128` sound lower bound
+/// `<= floor((num * SCALE) / t_s)` when `inv_lo, inv_hi` fit in `i64`.
+#[inline(always)]
+pub const fn mul_inv_t_floor_i64(num: i64, inv_lo: i64, inv_hi: i64) -> i128 {
+    let inv = if num >= 0 { inv_lo } else { inv_hi };
+    ((num as i128) * (inv as i128)) >> INV_T_SHIFT
+}
+
+/// Zero-overflow single-instruction `i64 * i64 -> i128` sound upper bound
+/// `>= ceil((num * SCALE) / t_s)` when `inv_lo, inv_hi` fit in `i64`.
+/// Since `|num * inv| <= 2^126 - 2^63` and `INV_T_MASK < 2^54`, addition cannot overflow `i128`.
+#[inline(always)]
+pub const fn mul_inv_t_ceil_i64(num: i64, inv_lo: i64, inv_hi: i64) -> i128 {
+    let inv = if num >= 0 { inv_hi } else { inv_lo };
+    (((num as i128) * (inv as i128)) + INV_T_MASK) >> INV_T_SHIFT
+}
+
+/// Sound lower bound `<= floor((num * SCALE) / t_s)` using precomputed `(inv_lo, inv_hi)`.
+/// Falls back to exact `div_floor` if `num * inv` would overflow `i128`.
+#[inline(always)]
+pub fn mul_inv_t_floor(num: i128, inv_lo: i128, inv_hi: i128, t_s: i128) -> i128 {
+    if num == 0 {
+        return 0;
+    }
+    let inv = if num > 0 { inv_lo } else { inv_hi };
+    if let Some(p) = num.checked_mul(inv) {
+        div_floor_pow2(p, INV_T_SHIFT)
+    } else {
+        div_floor(num * SCALE, t_s)
+    }
+}
+
+/// Sound upper bound `>= ceil((num * SCALE) / t_s)` using precomputed `(inv_lo, inv_hi)`.
+/// Falls back to exact `div_ceil` if `num * inv` would overflow `i128`.
+#[inline(always)]
+pub fn mul_inv_t_ceil(num: i128, inv_lo: i128, inv_hi: i128, t_s: i128) -> i128 {
+    if num == 0 {
+        return 0;
+    }
+    let inv = if num > 0 { inv_hi } else { inv_lo };
+    if let Some(p) = num.checked_mul(inv) {
+        if let Some(s) = p.checked_add((1i128 << INV_T_SHIFT) - 1) {
+            return s >> INV_T_SHIFT;
+        }
+    }
+    div_ceil(num * SCALE, t_s)
 }
 
 /// Exact integer floor square root `floor(sqrt(n))` using pure integer Newton iteration.
@@ -138,8 +257,8 @@ pub fn circumradius_lower_chord(t0_s: i128, t1_s: i128) -> (i128, i128) {
     let dt = t1_s - t0_s;
     let b_r = div_floor((r1_lo - r0_lo) * SCALE, dt);
     // Guarantee `a_r + b_r * t0 <= r0_lo` and `a_r + b_r * t1 <= r1_lo`.
-    let a_r_0 = r0_lo - div_ceil(b_r * t0_s, SCALE);
-    let a_r_1 = r1_lo - div_ceil(b_r * t1_s, SCALE);
+    let a_r_0 = r0_lo - div_ceil_scale(b_r * t0_s);
+    let a_r_1 = r1_lo - div_ceil_scale(b_r * t1_s);
     (a_r_0.min(a_r_1), b_r)
 }
 
@@ -168,4 +287,59 @@ pub fn steep_penalty_ceil(n_s: i128, dt_s: i128, t0_s: i128) -> i128 {
         let big: BigInt = (BigInt::from(n_s) * BigInt::from(q2) + &den - 1u32) / &den;
         big.to_i128().expect("steep penalty overflow")
     }
+}
+
+/// Precompute a sound upper bound `bow_ceil >= (dt_s^2 * SCALE^2) / (4 * t0_s^3)` (`t0_s > 0`).
+///
+/// For any `n_s >= 0`, `div_ceil_scale(n_s * bow_ceil) >= (n_s * dt_s^2 * SCALE) / (4 * t0_s^3)`,
+/// which is a sound upper bound on `(n * dt^2) / (4 * t0^3)` in units of `SCALE`.
+pub fn compute_bow_ceil(dt_s: i128, t0_s: i128) -> Option<i128> {
+    if dt_s == 0 {
+        return Some(0);
+    }
+    debug_assert!(t0_s > 0 && dt_s > 0);
+    if let Some(dt_scale) = dt_s.checked_mul(SCALE) {
+        let q1 = div_ceil(dt_scale, t0_s);
+        if let Some(p2) = q1.checked_mul(dt_s) {
+            let q2 = div_ceil(p2, t0_s);
+            if let Some(p3) = q2.checked_mul(SCALE) {
+                if let Some(den) = t0_s.checked_mul(4) {
+                    return Some(div_ceil(p3, den));
+                }
+            }
+        }
+    }
+    let num = BigInt::from(dt_s) * BigInt::from(dt_s) * BigInt::from(SCALE) * BigInt::from(SCALE);
+    let den = BigInt::from(4) * BigInt::from(t0_s) * BigInt::from(t0_s) * BigInt::from(t0_s);
+    let q: BigInt = (num + &den - 1u32) / den;
+    q.to_i128()
+}
+
+/// Fast sound upper bound on `(n_s * dt_s^2) / (4 * t0_s^3)` using precomputed `bow_ceil`,
+/// using a single-instruction `i64 * i64 -> i128` widen multiply in the common case and
+/// falling back to `steep_penalty_ceil` on extreme inputs.
+#[inline(always)]
+pub fn steep_penalty_fast(
+    n_s: i128,
+    bow_ceil_i64: Option<i64>,
+    bow_ceil: Option<i128>,
+    dt_s: i128,
+    t0_s: i128,
+) -> i128 {
+    if n_s <= 0 || dt_s == 0 {
+        return 0;
+    }
+    if let Some(bc64) = bow_ceil_i64 {
+        if n_s <= i64::MAX as i128 {
+            return (((n_s as i64) as i128) * (bc64 as i128) + SCALE_MASK) >> SHIFT;
+        }
+    }
+    if let Some(bc) = bow_ceil {
+        if let Some(p) = n_s.checked_mul(bc) {
+            if let Some(s) = p.checked_add(SCALE_MASK) {
+                return s >> SHIFT;
+            }
+        }
+    }
+    steep_penalty_ceil(n_s, dt_s, t0_s)
 }

@@ -10,7 +10,7 @@ This document maps every mathematical component and numerical constant of our $s
 | Exact rational total-mass check ($8 \sum_{i=1}^{991} w_i (b_i - a_i) = \frac{244{,}791{,}572{,}345}{2^{32}} < 57$) | **Rust exact `BigRational`** (`num-rational`, release `overflow-checks = true`) | [`selector-verify/src/witness.rs`](../../rust/selector-verify/src/witness.rs#L91-L155) (`check_mass_exact`) |
 | Concrete 14-ray piecewise-linear shift evaluation, curvature penalties, Step 6 near-critical affine charts, and exhaustive 3D adaptive 8-corner concave B&B coverage of $[R(t), L/2]^2 \times (0, 1]$ | **Rust exact `i128` fixed-point** (`SCALE = 2^40`, zero floats in any bound, release `overflow-checks = true`) | [`selector-verify/src/fixed.rs`](../../rust/selector-verify/src/fixed.rs), [`geometry.rs`](../../rust/selector-verify/src/geometry.rs), [`verify.rs`](../../rust/selector-verify/src/verify.rs) |
 
-What is **not** formalized inside Lean's kernel yet: the concrete 14-ray evaluation formulas, curvature inequalities, Step 6 chart partition, and the `726,223`-box 3D coverage check run in the standalone Rust crate [`selector-verify`](../../rust/selector-verify/) rather than inside Lean 4.
+What is **not** formalized inside Lean's kernel yet: the concrete 14-ray evaluation formulas, curvature inequalities, Step 6 chart partition, and the `581,197`-box 3D coverage check run in the standalone Rust crate [`selector-verify`](../../rust/selector-verify/) rather than inside Lean 4.
 
 ## Mathematical Proof (Steps 1–7)
 
@@ -72,17 +72,11 @@ Along any fixed $(\lambda_x, \lambda_y)$, the $D_4$-transformed coordinate $v(t)
 - **Flat normal:** $r''(t) = (1 + t^2)^{-3/2} \in (0, 1]$ gives $(\tfrac{1}{2} r(t))'' \in (0, \tfrac{1}{2}]$. With $d(t) = (h - v_0) - \beta t$, $(-d(t)t)'' = 2\beta$ (even $g$; flipped for odd $g$), and $f_{\mathrm{pos/neg}}(1, t)$ is affine on a single cone. Hence $U'' \le \frac{1}{2} + 2\max(0, \pm\beta)$ and $-L'' \le \frac{1}{2} + 2\max(0, \mp\beta)$, giving
   $$\mathrm{pen}_{\mathrm{flat}} = \left\lceil \frac{(\tfrac{1}{2} + 2\max(0, \pm\beta))\,(\Delta t)^2}{8} \right\rceil.$$
 - **Regular steep normal ($t_0 > 0$, single `SlopeCone`):** Inside one cone, $f_{\mathrm{steep}}(t) = f_0 + f_1 t$ is affine, so $\frac{d(t) + f_{\mathrm{steep}}(t)}{t} = \frac{d_0 + f_0}{t} + (f_1 - \beta)$ has second derivative $\frac{2(d_0 + f_0)}{t^3}$. For the half-width,
-  $$\left(\frac{r(t)}{2t}\right)'' = \frac{2 + 3t^2}{2 t^3 (1 + t^2)^{3/2}} \le \frac{1}{t^3} \le \frac{r(t_1)}{t_0^3}$$
-  because $(2 + 3t^2)^2 = 4 + 12t^2 + 9t^4 < 4(1 + t^2)^3$. Taking $N = \max\bigl(0,\, \pm(d_0 + f_0) + \tfrac{1}{2} r(t_1)\bigr)$ yields $C = \frac{2N}{t_0^3}$, so $\frac{C(\Delta t)^2}{8} = \frac{N(\Delta t)^2}{4 t_0^3}$ (`steep_penalty_ceil`).
-- **14-ray half-widths ($H_0, H_1$, single `SlopeCone`):** Inside one cone, the absolute values in $H_0, H_1$ have constant sign, so each half-width takes the form $H(t) = \frac{p + q t}{2 A_k \sqrt{1 + t^2}}$ with $p^2 + q^2 = 2(A_k^2 + B_k^2) = 4 L_k^2$ and $L_k \le \mathrm{RAY\_LEN100}[k]/100$. Writing $(p, q) = 2 L_k (\cos\phi, \sin\phi)$ gives $\phi \in (-\pi/4, \pi/2]$ (since $p = A_k + B_k$ and $|q| = |A_k - B_k| < p$ in the $+$-sign branch, while $p = |A_k - B_k| \ge 0$ and $q = A_k + B_k > 0$ in the $-$-sign branch). Differentiating twice,
-  $$H''(t) = \frac{L_k}{A_k}\,\frac{(2t^2 - 1)\cos\phi - 3t\sin\phi}{(1 + t^2)^{5/2}}.$$
-  Because $\frac{d^3}{du^3}(1+u)^{5/2} = \frac{15}{8}(1+u)^{-1/2} > 0$, Taylor's theorem gives $(1 + t^2)^{5/2} \ge 1 + \frac{5}{2}t^2 + \frac{15}{8}t^4$ for all $t \ge 0$. Splitting at $t = 1/\sqrt{2}$:
-  - for $t \in [0, 1/\sqrt{2}]$ ($2t^2 - 1 \le 0$): the numerator is $\le 0$ for $\phi \in [0, \pi/2]$, and bounded above by $(2t^2 + 3t - 1)/\sqrt{2} \le \min(2t, 0.65)(1 + \frac{5}{2}t^2 + \frac{15}{8}t^4)$ for $\phi \in (-\pi/4, 0)$;
-  - for $t \in [1/\sqrt{2}, 1]$ ($2t^2 - 1 \ge 0$): the numerator is bounded above by $(2t^2 - 1) + \frac{3}{\sqrt{2}} t \le 0.65(1 + \frac{5}{2}t^2 + \frac{15}{8}t^4)$, and $\min(2t, 0.65) = 0.65$.
-
-  Hence $H''(t) \le \frac{\mathrm{RAY\_LEN100}[k]}{100 A_k} \min(2t_1, 0.65)$ throughout $[t_0, t_1]$. Both $+H(t)$ (upper bound) and $-H(t)$ (lower bound) require only an upper bound on $H''(t)$, so subtracting
-  $$\mathrm{pen}_k = \left\lceil \frac{\mathrm{RAY\_LEN100}[k] \cdot \min(2 t_1,\, 65/100) \cdot (\Delta t)^2}{800 A_k} \right\rceil$$
-  from both $H_0$ and $H_1$ is sound on both sides.
+  $$\left(\frac{r(t)}{2t}\right)'' = \frac{2 + 3t^2}{2 t^3 (1 + t^2)^{3/2}} \le \frac{1}{t^3}$$
+  because $4(1 + t^2)^3 - (2 + 3t^2)^2 = 3t^4 + 4t^6 \ge 0$ for all $t \ge 0$. Taking $N = \max\bigl(0,\, \pm(d_0 + f_0) + \tfrac{1}{2}\bigr)$ per $v$-face $iv \in \{0, 1\}$ (since $(d_0 + f_0)$ is constant across $u$ and affine in $v$) yields $C = \frac{2N}{t_0^3}$, so $\frac{C(\Delta t)^2}{8} = \frac{N(\Delta t)^2}{4 t_0^3}$ (`steep_penalty_fast` / `steep_penalty_ceil`).
+- **14-ray half-widths ($H_0, H_1$, single `SlopeCone`):** Inside one cone, the absolute values in $H_0, H_1$ have constant sign, so each half-width takes the form $H(t) = \frac{p + q t}{2 A_k (1 + t^2)^{1/2}}$ with exact second derivative
+  $$H''(t) = \frac{2 p t^2 - 3 q t - p}{2 A_k (1 + t^2)^{5/2}}.$$
+  Checking the quadratic numerator $Q(t) = 2 p t^2 - 3 q t - p$ across all 14 rays and all 4 cones (`C0`–`C3`): every ray satisfies $Q(t) \le 0$ ($H$ is strictly concave, **zero** curvature penalty needed!) except the diagonal ray $k = 4$ (`(1, 1)`) on `C3` ($t \in (1/2, 1]$), where $p = 2, q = 0$ gives $H''(t) = (2t^2 - 1)/(1 + t^2)^{5/2} \le 0$ for $t \le 1/\sqrt{2}$ and strictly increasing in $u = t^2$ on $[1/2, 1]$ to $\max H'' = H''(1) = \frac{1}{4\sqrt{2}} < \frac{9}{50}$. Thus `exact_ray_curvature_penalty` applies $\lceil \frac{9}{400}(\Delta t)^2 \rceil$ on $k = 4, \text{C3}$ when $t_1^2 > 1/2$ and `0` everywhere else.
 
 **8-corner concavity and subset accumulation.** Every penalized upper bound $\tilde{U}$ is concave and every penalized lower bound $\tilde{L}$ is convex on $[0, 1]^2 \times [t_0, t_1]$ (since the pointwise minimum of concave functions is concave, and the pointwise maximum of convex functions is convex). Therefore $\tilde{\ell}_p = \min(\tilde{U}_p - \tilde{L}_p, C \cdot \operatorname{meets}_p)$ is jointly concave on the box, and because every true piece contribution is non-negative, summing $w_p \tilde{\ell}_p$ over *any* subset of `(g, seg)` pairs (`acc_nonneg`, `acc_sumpos`, or a greedy subset of `mixed_pieces`) yields a jointly concave lower bound on $W(x, y, t)$ whose minimum over the entire 3D box is bounded below by its minimum over the 8 corners.
 
@@ -93,7 +87,7 @@ On $(0, 1/8]$, the regular steep curvature penalty scales as $1/t_0^3$ and diver
 1. **Exact 1D chart partition (`build_step6_1d_charts`).** Collect all sorted unique critical coordinates $c_j \in \{1/2\} \cup (\{h_i \pm 1/2,\, L - h_i \pm 1/2\} \cap [1/2, L/2])$. Choose the largest power-of-two $t_{\mathrm{small}} \le 1/128$ keeping strips disjoint ($c_{j+1} - c_j \ge 2 t_{\mathrm{small}}$ and $L/2 - c_{\mathrm{last}} \ge t_{\mathrm{small}}$). Partition $[R(t), L/2]$ into:
    - the right near-critical strip $[1/2 + s_{\min} t,\, 1/2 + t]$ where $s_{\min} = \frac{1}{2} - \lceil 65 t_{\mathrm{small}} / 256 \rceil \le (R(t) - 1/2)/t$,
    - gap strips $[c_j + t,\, c_{j+1} - t]$,
-   - pinned left and right near-critical strips $[c_j - t,\, c_j]$ and $[c_j,\, c_j + t]$, and
+   - symmetric near-critical strips $[c_j - t,\, c_j + t]$ (with `[c_j - t, c_j]` and `[c_j, c_j + t]` recovered on first bisection when needed; clipped to $[c_j - t, L/2]$ if $c_j = L/2$), and
    - the top gap $[c_{\mathrm{last}} + t,\, L/2]$.
    Runtime assertions verify exact edge-to-edge contiguity with zero gaps, bottom edge $\le R(t)$, and top edge $\ge L/2$.
 2. **Two elementary minorants on $(0, 1/128]$.**
@@ -112,32 +106,31 @@ On $(0, 1/8]$, the regular steep curvature penalty scales as $1/t_0^3$ and diver
 - **Zero floating-point decisions.** Total mass is verified in exact `num-rational::BigRational` (`check_mass_exact`). Every bound in the 3D branch-and-bound uses exact `i128` fixed-point arithmetic at `SCALE = 2^40` with integer Newton `isqrt_floor`/`isqrt_ceil` and `div_floor`/`div_ceil`; floating-point is used only for printing progress and timing.
 - **Conservative rounding directions.** Every lower bound on a claim interval is rounded up (`div_ceil`), every upper bound is rounded down (`div_floor`), every penalty and `threshold_acc` is rounded up, and every segment's endpoints $[a, b]$ are rounded inward to $[a_{\mathrm{hi}}, b_{\mathrm{lo}}]$.
 - **Integer overflow budget.** For `n = 57` (`L < 8`, `weight_denom = 2^26`, `SCALE = 2^40`), scaled coordinates are $< 2^{43}$, products of two `SCALE`-scaled quantities (such as `b * t_s` with $|b| \le 2^{40}, t_s \le 2^{40}$) are $\le 2^{80}$, and the accumulated weighted sum over $8 \times 991 = 7{,}928$ terms is bounded by $2^{83} \ll 2^{127} - 1 = \mathrm{i128::MAX}$. Both `rational_to_fixed_bounds` and `steep_penalty_ceil` use `checked_mul` with `BigInt` fallback, and `[profile.release]` enables `overflow-checks = true` so any overflow aborts immediately.
-- **Complete domain partition.** $(0, 1]$ is partitioned into Step 6 `(0, 1/128]` plus 7 regular slabs `(1/128, 1/64]`, `(1/64, 1/32]`, `(1/32, 1/16]`, `(1/16, 1/8]`, `(1/8, 1/4]`, `(1/4, 1/2]`, and `(1/2, 1]`, matching all ray-cone boundaries (`1/8, 1/4, 1/2`). Every bisection (`a_mid`, `b_mid`, `t_mid`) creates exact edge-sharing sub-boxes with zero gaps, and the run finishes with `726,223` verified boxes, `0` pruned, `max_depth = 33`, and `0` uncovered boxes.
+- **Complete domain partition.** $(0, 1]$ is partitioned into Step 6 `(0, 1/128]` plus 7 regular slabs `(1/128, 1/64]`, `(1/64, 1/32]`, `(1/32, 1/16]`, `(1/16, 1/8]`, `(1/8, 1/4]`, `(1/4, 1/2]`, and `(1/2, 1]`, matching all ray-cone boundaries (`1/8, 1/4, 1/2`). Every bisection (`a_mid`, `b_mid`, `t_mid`) creates exact edge-sharing sub-boxes with zero gaps, and the run finishes with `581,197` verified boxes, `0` pruned, `max_depth = 33`, and `0` uncovered boxes.
 
 ## Math-to-Code Constant & Formula Map
 
 | Mathematical Quantity / Bound | Value / Formula | Source File & Lines |
 |---|---|---|
-| Fixed-point binary scale | $S = 2^{40} = 1{,}099{,}511{,}627{,}776$ | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L11-L18) (`SHIFT`, `SCALE`, `SCALE_U128`) |
-| Sound integer rounding & exact integer $\sqrt{\cdot}$ | `div_floor`, `div_ceil`, Newton `isqrt_floor`, `isqrt_ceil` | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L22-L73) |
-| Exact rational-to-fixed enclosure | `rational_to_fixed_bounds` (`lo/S <= num/den <= hi/S`) | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L77-L98) |
-| $r(t) = \sqrt{1 + t^2}$ and $R(t) = \frac{1+t}{2\sqrt{1+t^2}}$ bounds | `sqrt_one_plus_t2`, `circumradius_bounds`, lower chord `circumradius_lower_chord` | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L102-L144) |
-| 14-ray half-widths $H_0(t), H_1(t)$ | `ray_half_width_lo` | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L123-L129) |
-| Steep-normal 2nd-derivative curvature penalty | $\lceil N \cdot \Delta t^2 / (4 t_0^3) \rceil$ via chained ceilings (`steep_penalty_ceil`) | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L149-L171) |
-| 9 quadrant rays & 8 cone determinants | `A9`, `B9`, `DET8` for $(1,0), (8,1), (4,1), (2,1), (1,1), (1,2), (1,4), (1,8), (0,1)$ | [`geometry.rs`](../../rust/selector-verify/src/geometry.rs#L10-L14) |
-| 14-ray length upper constants (`RAY_LEN100`) | $\lceil 100\sqrt{(A_k^2 + B_k^2)/2}\rceil = [0, 571, 292, 159, 100, 159, 292, 571, 0]$ | [`geometry.rs`](../../rust/selector-verify/src/geometry.rs#L17-L18) |
-| $D_4$ group elements & chiral parity | `D4_ELEMENTS` (`id, fx, fy, r180, sw, r90, r270, fd2`) | [`geometry.rs`](../../rust/selector-verify/src/geometry.rs#L56-L66) |
-| Exact cone interpolation & steep intercept | `eval_cone_bounds`, `steep_intercept_bounds` | [`geometry.rs`](../../rust/selector-verify/src/geometry.rs#L72-L101) |
-| Step 6 $(r(t) - 1)/(2t)$ lower constant | $\frac{65535}{262144} t = \frac{1 - 2^{-16}}{4} t$ | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L209-L210) |
-| Step 6 $(R(t) - 1/2)/t$ lower constant | $\frac{1}{2} - \frac{65}{256} t$ | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L211-L212), [`verify.rs`](../../rust/selector-verify/src/verify.rs#L1172-L1173) |
-| 14-ray bend factor (`0.65`) & ray penalties | $\min(2 t_1, \frac{65}{100})$ and $\lceil \mathrm{RAY\_LEN100}_k \cdot \mathrm{bend} \cdot \Delta t^2 / (800 A_k) \rceil$ | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L215-L228) |
-| Crossing-margin clamp constant `c_clamp` | $16$ on Step 6 small slab; $\max(64, \lceil 16 / t_1 \rceil)$ on regular slabs | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L230-L234) |
-| Flat-normal 2nd-derivative curvature penalty | $\lceil (1/2 + 2\max(0, \pm\beta)) \cdot \Delta t^2 / 8 \rceil$ | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L389-L404) |
-| Step 6 `.top` / `.bot` / `.inside` steep & `meets` bounds | Unified affine Step 6 steep evaluation (`use_step6_steep`) | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L582-L702), [`verify.rs`](../../rust/selector-verify/src/verify.rs#L840-L876) |
-| Regular-slab steep-normal evaluation & penalty | `steep_intercept_bounds` + `steep_penalty_ceil` | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L703-L777) |
-| 14-ray constraint clipping | 7 positive & 7 negative rays per `(g, seg)` | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L795-L829) |
-| Step 6 1D chart partition & contiguity assertions | `build_step6_1d_charts` (`(0, 1/128]`, exact gap-free contiguity checks) | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L1146-L1251) |
-| Complete slope-slab partition of $(0, 1]$ | Step 6 `(0, 1/128]` + 7 regular slabs `(1/128, 1/64]` … `(1/2, 1]` | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L1396-L1451) |
+| Fixed-point binary scale | $S = 2^{40} = 1{,}099{,}511{,}627{,}776$ | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L12-L24) (`SHIFT`, `SCALE`, `HALF_SCALE`, `SCALE_U128`) |
+| Sound integer rounding & exact integer $\sqrt{\cdot}$ | `div_floor`, `div_ceil`, power-of-2 shifts, Newton `isqrt_floor`, `isqrt_ceil` | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L39-L192) |
+| Exact rational-to-fixed enclosure | `rational_to_fixed_bounds` (`lo/S <= num/den <= hi/S`) | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L196-L217) |
+| $r(t) = \sqrt{1 + t^2}$ and $R(t) = \frac{1+t}{2\sqrt{1+t^2}}$ bounds | `sqrt_one_plus_t2`, `circumradius_bounds`, lower chord `circumradius_lower_chord` | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L221-L263) |
+| 14-ray half-widths $H_0(t), H_1(t)$ | `ray_half_width_lo` | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L242-L248) |
+| Steep-normal 2nd-derivative curvature penalty | $\lceil N \cdot \Delta t^2 / (4 t_0^3) \rceil$ via chained ceilings (`steep_penalty_ceil` / `bow_ceil`) | [`fixed.rs`](../../rust/selector-verify/src/fixed.rs#L268-L290) |
+| 9 quadrant rays & 8 cone determinants | `A9`, `B9`, `DET8` for $(1,0), (8,1), (4,1), (2,1), (1,1), (1,2), (1,4), (1,8), (0,1)$ | [`geometry.rs`](../../rust/selector-verify/src/geometry.rs#L26-L37) |
+| $D_4$ group elements & chiral parity | `D4_ELEMENTS` (`id, fx, fy, r180, sw, r90, r270, fd2`) | [`geometry.rs`](../../rust/selector-verify/src/geometry.rs#L94-L103) |
+| Exact cone interpolation & steep intercept | `eval_cone_bounds`, `eval_cone_bounds_i64`, `steep_intercept_bounds` | [`geometry.rs`](../../rust/selector-verify/src/geometry.rs#L109-L195) |
+| Exact 14-ray curvature penalty | `0` everywhere except $\lceil \frac{9}{400}\Delta t^2 \rceil$ for $k = 4$ on `C3` with $t_1^2 > 1/2$ (`exact_ray_curvature_penalty`) | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L186-L196) |
+| Step 6 $(r(t) - 1)/(2t)$ lower constant | $\frac{65535}{262144} t = \frac{1 - 2^{-16}}{4} t$ | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L274-L275) |
+| Step 6 $(R(t) - 1/2)/t$ lower constant | $\frac{1}{2} - \frac{65}{256} t$ | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L276-L277), [`verify.rs`](../../rust/selector-verify/src/verify.rs#L1800-L1801) |
+| Crossing-margin clamp constant `c_clamp` | $16$ on Step 6 small slab; $\max(64, \lceil 16 / t_1 \rceil)$ on regular slabs | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L298-L303) |
+| Flat-normal 2nd-derivative curvature penalty | Per-$v$-face $\lceil (1/2 + 2\max(0, \pm\beta_{iv})) \cdot \Delta t^2 / 8 \rceil$ | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L548-L568) |
+| Step 6 `.top` / `.bot` / `.inside` steep & `meets` bounds | Unified affine Step 6 steep evaluation (`use_step6_steep`) | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L642-L702), [`verify.rs`](../../rust/selector-verify/src/verify.rs#L892-L936) |
+| Regular-slab steep-normal evaluation & penalty | `steep_intercept_bounds` + `steep_penalty_fast` (`HALF_SCALE` + `bow_ceil_i64`) | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L938-L1037) |
+| 14-ray constraint clipping | 7 positive & 7 negative rays per `(g, shift_group)` in exact `i64` | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L1073-L1125) |
+| Step 6 1D chart partition & contiguity assertions | `build_step6_1d_charts` (`(0, 1/128]`, exact gap-free contiguity checks) | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L1777-L1875) |
+| Complete slope-slab partition of $(0, 1]$ | Step 6 `(0, 1/128]` + 7 regular slabs `(1/128, 1/64]` … `(1/2, 1]` | [`verify.rs`](../../rust/selector-verify/src/verify.rs#L2016-L2085) |
 | Release-mode integer overflow protection | `overflow-checks = true` under `[profile.release]` | [`Cargo.toml`](../../rust/selector-verify/Cargo.toml#L16-L20) |
 
 ## Integrity Checksums
