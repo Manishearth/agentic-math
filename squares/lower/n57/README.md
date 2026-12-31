@@ -14,7 +14,6 @@ A **directional selector** is an $\mathbb{R}$-homogeneous functional $q : \mathb
 2. **Exact-Arithmetic Rust Certificate Verification ([`../../rust/selector-verify/`](../../rust/selector-verify/)):** The concrete 14-ray piecewise-linear shift evaluation, exact `BigRational` total-mass check, curvature penalties, Step 6 near-critical affine charts on $(0, 1/128]$, and exhaustive 3D adaptive 8-corner concave B&B coverage (`726,223` boxes) are verified by the standalone Rust crate `selector-verify` with `overflow-checks = true` in release mode and zero floating-point decisions in any bound.
    - See **[`PROOF.md`](PROOF.md)** for the line-by-line math-to-code audit map of every constant and formula.
    - See **[`SHA256SUMS`](SHA256SUMS)** for SHA-256 digests of `witness.json` and all verifier source files.
-3. **Second Independent Internal Rust Cross-Check:** The same `witness.json` was independently replayed by a separate internal Rust checker (sharing no code with `selector-verify`) using exact `BigRational` mass verification plus outward-rounded IEEE-754 `f64` interval arithmetic over wall-aligned linear charts with interval-enclosed 2nd-derivative curvature bounds. That replay passed with `15,653,370` verified boxes (`260,033` Step-6 + `15,393,337` Step-5, `max_depth = 46`, `0` uncovered, `0` errors, `181m37s` on 6 threads). Only `selector-verify` is published in this repository.
 
 ### Exact Mass Margin
 
