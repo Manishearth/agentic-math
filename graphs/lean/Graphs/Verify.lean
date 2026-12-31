@@ -149,6 +149,24 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.l23PairGraph_contains_k15_iff_contains_k16
 #print axioms Graphs.Conway99.l23PairGraph_avoids_k15_of_avoids_k16
 #print axioms Graphs.Conway99.l23PairGraph_avoidsF19_of_avoidsF18_and_k16
+#print axioms Graphs.Conway99.k14_disj_no_missing_spoke_neighbor
+#print axioms Graphs.Conway99.k14_disj_q2_disjoint_center_spokes
+#print axioms Graphs.Conway99.k14_0_s56_no_t056_neighbor
+#print axioms Graphs.Conway99.card_survivor20Id
+#print axioms Graphs.Conway99.survivor20Graph_edge_card
+#print axioms Graphs.Conway99.survivor20_edge_histogram
+#print axioms Graphs.Conway99.survivor20Graph_pairwise_noniso
+#print axioms Graphs.Conway99.avoidsF20_imp_avoidsF19
+#print axioms Graphs.Conway99.survivor20Graph_avoidsF20
+#print axioms Graphs.Conway99.p2_turan20_classification
+#print axioms Graphs.Conway99.avoidsF20_iff_exists_survivor20
+#print axioms Graphs.Conway99.p2_turan20_star_or_k3_or_2k2
+#print axioms Graphs.Conway99.p2_turan20_edge_le_three
+#print axioms Graphs.Conway99.p2_turan20_maxDeg_le_three
+#print axioms Graphs.Conway99.p2_turan20_max_edge_is_k3_or_k13
+#print axioms Graphs.Conway99.f20_pairwise_incomparable
+#print axioms Graphs.Conway99.l23PairGraph_avoidsF20_of_avoidsF18_and_k14
+#print axioms Graphs.Conway99.l23PairGraph_bounds_of_avoidsF18_and_k14
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
