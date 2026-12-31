@@ -128,6 +128,11 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_g8915_unique_p_edge_and_w0_indep
 #print axioms Graphs.Conway99.conway99_g8915_pgraph_three_orbits
 #print axioms Graphs.Conway99.conway99_g8915_p_common_neighbors_in_singletons
+#print axioms Graphs.Conway99.conway99_g8915_d3_d4_vertex_identities
+#print axioms Graphs.Conway99.conway99_g8915_p_w0_deg_of_no_local_l23
+#print axioms Graphs.Conway99.conway99_g8915_d4_k2_mate_exclusion
+#print axioms Graphs.Conway99.conway99_g8915_mask2_d4_k2_mate_exclusion
+#print axioms Graphs.Conway99.conway99_g8915_c4_edge_orbit_d4_k2_mate_exclusion
 #print axioms Graphs.Conway99.q3_valid_ext_cards
 #print axioms Graphs.Conway99.conway99_subset_rayleigh_bound
 #print axioms Graphs.Conway99.conway99_q3_outer_deg_le_two
