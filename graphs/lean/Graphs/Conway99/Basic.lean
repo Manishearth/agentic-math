@@ -4,7 +4,18 @@ import Mathlib.LinearAlgebra.Trace
 import Mathlib.LinearAlgebra.Matrix.Trace
 import Mathlib.LinearAlgebra.Dimension.Finrank
 import Mathlib.Data.Rat.Defs
-import Mathlib.Tactic
+import Mathlib.RingTheory.Int.Basic
+import Mathlib.Tactic.Abel
+import Mathlib.Tactic.FieldSimp
+import Mathlib.Tactic.FinCases
+import Mathlib.Tactic.IntervalCases
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.LinearCombination
+import Mathlib.Tactic.Module
+import Mathlib.Tactic.NormNum
+import Mathlib.Tactic.Ring
+import Mathlib.Tactic.Tauto
+import Mathlib.Tactic.Zify
 
 /-!
 # Conway-99 Family, Adjacency Algebra, and Spectral Projections
@@ -28,7 +39,7 @@ Main results:
 open scoped BigOperators Matrix
 open Matrix SimpleGraph
 
-namespace Conway99
+namespace Graphs.Conway99
 
 /-- A finite simple graph belongs to the Conway family `srg(v, k, 1, 2)` if it is
 `k`-regular, every adjacent pair has exactly `1` common neighbor, and every distinct
@@ -1144,4 +1155,4 @@ theorem dvd_seven_of_order_three (hG : IsConway99 G) (g : G ≃g G)
 
 end SpectralProjections
 
-end Conway99
+end Graphs.Conway99

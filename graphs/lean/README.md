@@ -19,13 +19,20 @@ lake env leanchecker Graphs.Verify
 
 ### Shared Algebraic Engine (`Graphs/Common/`)
 
-- [`TraceRank.lean`](Graphs/Common/TraceRank.lean) — Elementary PID proof over `Localization.Away N` (no Krull–Schmidt, no $p$-adics) of the trace–rank identity (`trace_perm_mul_idempotent_eq_finrank`) for any prime $p \nmid N$, Galois trace invariance, and $p = 2$ specialization.
+- [`TraceRank.lean`](Graphs/Common/TraceRank.lean) — Umbrella module re-exporting the elementary PID proof over `Localization.Away N` (no Krull–Schmidt, no $p$-adics) of the trace–rank identity (`trace_perm_mul_idempotent_eq_finrank`) for any prime $p \nmid N$, Galois trace invariance, and $p = 2$ specialization:
+  - [`TraceRank/PermMatrix.lean`](Graphs/Common/TraceRank/PermMatrix.lean) — `permMatrix` and canonical `Localization.Away N` homomorphisms (`awayToRat`, `awayToZMod`).
+  - [`TraceRank/Rational.lean`](Graphs/Common/TraceRank/Rational.lean) — Rational prime-order trace integrality (`trace_perm_mul_idempotent_int`) and Galois invariance (`trace_perm_pow_mul_idempotent_eq`).
+  - [`TraceRank/PIDModule.lean`](Graphs/Common/TraceRank/PIDModule.lean) — `p`-torsion `ZMod p`-module structures (`zmodModuleOfTorsion`), cyclotomic decomposition, permutation-orbit cohomology helpers, and `quot_pSubmodule_equiv_and_finrank`.
+  - [`TraceRank/PIDRank.lean`](Graphs/Common/TraceRank/PIDRank.lean) — Telescoping PID cyclic rank relation (`finrank_eq_pred_mul_quot_of_cyclotomic_zero`, `pid_cyclic_rank_relation`) and `finrank_ratSpan_eq_finrank`.
+  - [`TraceRank/Identity.lean`](Graphs/Common/TraceRank/Identity.lean) — Main Trace–Rank Identity (`trace_perm_mul_idempotent_eq_finrank_away`, `trace_perm_mul_idempotent_eq_finrank`), $p = 2$ specialization, and `finrank_idempotent_zmod_eq_val_trace`.
 
 ### Moore-57: `srg(3250, 57, 0, 1)` (`Graphs/Moore57/`)
 
 - [`Basic.lean`](Graphs/Moore57/Basic.lean) — `IsMooreGraph`, `IsMoore57`, quadratic adjacency identity $A^2 + A = (d - 1)I + J$, self-contained rational proof of the **Hoffman–Singleton theorem** (`moore_degree_mem`: $d \in \{2, 3, 7, 57\}$), and spectral projections $E_{-8}, E_7$ over $\mathbb{Q}$ and $\mathbb{Z}[1/975], \mathbb{Z}[1/750]$.
 - [`NoInvolutions.lean`](Graphs/Moore57/NoInvolutions.lean) — Fixed-subgraph trichotomy (`fixSubgraph_trichotomy`) and Higman-free short proof of **no involutions** (`moore57_no_involution`) and odd automorphism-group order (`moore57_aut_odd_order`) via $65 a_0 = 3200 + 2e + 15r$ and mod-2 star rank `star_mod2_rank_ge`.
-- [`Automorphisms.lean`](Graphs/Moore57/Automorphisms.lean) — Odd-prime classifications ($p = 3$ Petersen, $p = 5$ $\{\emptyset, C_5, \mathrm{HoSi}\}$, $p = 7, 11, 13, 19$), composite centralizer exclusions ($C_{13}$ centralizers, `no_c33`), Frobenius $C_p \rtimes C_3$ ($F_{39}, F_{57}$) orbit-edge exclusions, and abelian semiprime pinnings (`c35_pinning`, `c15_pinning`, `c55_pinning`).
+- [`Automorphisms.lean`](Graphs/Moore57/Automorphisms.lean) — Umbrella module re-exporting odd-prime classifications and composite exclusions:
+  - [`Automorphisms/OddPrimes.lean`](Graphs/Moore57/Automorphisms/OddPrimes.lean) — Prime-order Galois invariance (`prime_a1_pow_eq`) and odd-prime classifications ($p = 3$ Petersen, $p = 5$ $\{\emptyset, C_5, \mathrm{HoSi}\}$, $p = 7, 11, 13, 19$).
+  - [`Automorphisms/Composite.lean`](Graphs/Moore57/Automorphisms/Composite.lean) — Composite centralizer exclusions ($C_{13}$ centralizers, `no_c33`), Frobenius $C_p \rtimes C_3$ ($F_{39}, F_{57}$) orbit-edge exclusions, and abelian semiprime pinnings (`c35_pinning`, `c15_pinning`, `c55_pinning`).
 - [`P7CycleLaw.lean`](Graphs/Moore57/P7CycleLaw.lean) — Three exact $p = 7$ cycle-orbit laws: $\le 1$ neighbor per orbit from $U$, unique 2-edge partner orbit at shift difference $\pm 3k \pmod 7$, and no 2-edges between distinct step classes.
 - [`HolonomyZero.lean`](Graphs/Moore57/HolonomyZero.lean) — **Holonomy-Zero Theorem** (`holonomy_zero_fix_c5_odd`, `holonomy_zero_fix_c5`): for any odd $p \ge 3$ and girth-5 Moore graph of degree $p + 2$ with $x^p = 1$ acting freely off $\mathrm{Fix}(x) \cong C_5$, pentagram holonomy vanishes ($\sigma = 0 \in \mathbb{Z}_p$) and $G[U] \cong p C_5$.
 - [`Coclique.lean`](Graphs/Moore57/Coclique.lean) — 400-coclique $\leftrightarrow$ $S(2, 8, 400)$ Steiner polarity, 50-block spreads, $\Gamma_1(C)$ commutant identity $A_1^2 + A_1 = 49I + S$, spectral annihilation $E_7 \mathbf{1}_C = 0$, and $e(C, B) = 8|B|$.

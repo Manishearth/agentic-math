@@ -8,7 +8,7 @@ Formal Lean 4 search-space reductions for open problems in algebraic graph theor
 
 ## Directory
 
-- [`lean/`](lean/) — Kernel-only Lean 4 (`v4.37.0`) formalizations (16 library modules + [`Graphs/Verify.lean`](lean/Graphs/Verify.lean); Mathlib only, zero `sorry`, zero `native_decide`, standard axioms only).
+- [`lean/`](lean/) — Kernel-only Lean 4 (`v4.37.0`) formalizations (23 library modules across 16 top-level entries + [`Graphs/Verify.lean`](lean/Graphs/Verify.lean); Mathlib only, zero `sorry`, zero `native_decide`, standard axioms only).
 
 ## Findings Summary
 

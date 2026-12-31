@@ -33,7 +33,7 @@ elementary test vector `qElem = [-1, 1, 1, -1, 1, 1, -1, -1]`:
 open scoped BigOperators Matrix
 open Matrix SimpleGraph
 
-namespace Conway99
+namespace Graphs.Conway99
 
 /-! ### Section 1: Exact 16-Class `P_3 ⊔ K_1` Cardinality Formulas -/
 
@@ -768,4 +768,4 @@ theorem prism_phase_at_conway99 :
 
 end PrismBasisVerification
 
-end Conway99
+end Graphs.Conway99

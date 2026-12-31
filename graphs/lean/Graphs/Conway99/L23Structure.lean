@@ -28,7 +28,7 @@ subgraph `H` inside any Conway-family graph `srg(v, k, 1, 2)` and specifically i
 open scoped BigOperators Matrix
 open Matrix SimpleGraph
 
-namespace Conway99
+namespace Graphs.Conway99
 
 /-- A 9-vertex subset `H` of `V` induces an `L_2(3)` (`srg(9, 4, 1, 2)`) subgraph of `G`. -/
 structure IsInducedL23 {V : Type*} [Fintype V] [DecidableEq V]
@@ -1201,4 +1201,4 @@ theorem p3k1_b_le_two {k : ℕ} (hG : IsConwayFamily G k) {v₁ v₂ v₃ v₄ :
 
 end LocalP3K1Bounds
 
-end Conway99
+end Graphs.Conway99
