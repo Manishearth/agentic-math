@@ -43,6 +43,17 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_order3_stabilizing_L23_fixed_point_free
 #print axioms Graphs.Conway99.involution_stabilized_L23_iff
 #print axioms Graphs.Conway99.k7_turan_universal_avoid_P3
+#print axioms Graphs.Conway99.disj_l23_matching_and_mu_saturation
+#print axioms Graphs.Conway99.disj_l23_vRem_deg_eq_three
+#print axioms Graphs.Conway99.disj_l23_vRem_forbidden_union_six
+#print axioms Graphs.Conway99.k5_forces_k2
+#print axioms Graphs.Conway99.q2TriGraph_iso_l23_iff
+#print axioms Graphs.Conway99.class3A_iff_h6_triangle
+#print axioms Graphs.Conway99.class3B_iff_q2_triangle
+#print axioms Graphs.Conway99.no_stabilized_l23_of_k3_free
+#print axioms Graphs.Conway99.h52_no_class3A
+#print axioms Graphs.Conway99.h122_no_class3A
+#print axioms Graphs.Conway99.h121Graph_two_disjoint_triangles
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)

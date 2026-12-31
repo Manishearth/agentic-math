@@ -10,6 +10,8 @@ import Graphs.Conway99.Involution
 import Graphs.Conway99.L23Structure
 import Graphs.Conway99.L23Order3
 import Graphs.Conway99.L23Involution
+import Graphs.Conway99.L23Disjoint
+import Graphs.Conway99.L23Class3B
 import Graphs.Conway99.PrismPhase
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
