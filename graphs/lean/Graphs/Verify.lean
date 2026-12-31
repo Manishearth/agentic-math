@@ -96,6 +96,16 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.no_g144_l23_partition
 #print axioms Graphs.Conway99.conway99_eleven_l23_offdiag_eq
 #print axioms Graphs.Conway99.conway99_no_eleven_g144_l23
+#print axioms Graphs.Conway99.g8915_valid_ext_cards
+#print axioms Graphs.Conway99.g8915_attachSet_mem_valid20
+#print axioms Graphs.Conway99.g8915_rim_attach_gives_inducedL23
+#print axioms Graphs.Conway99.g8915_attachSet_mem_valid19_of_no_l23
+#print axioms Graphs.Conway99.g8915_outer_profile_dichotomy
+#print axioms Graphs.Conway99.g8915_profile2_w0_inner_edge_sum
+#print axioms Graphs.Conway99.g8915_profile2_impossible
+#print axioms Graphs.Conway99.conway99_g8915_unique_profile
+#print axioms Graphs.Conway99.conway99_g8915_outer_deg_le_two
+#print axioms Graphs.Conway99.conway99_g8915_outer_deg_histogram
 #print axioms Graphs.Conway99.case2_a1_eq_six
 #print axioms Graphs.Conway99.exists_case2Frame
 #print axioms Graphs.Conway99.case2_k3_impossible
