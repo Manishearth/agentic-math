@@ -85,6 +85,17 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_no_pure_antiAut_l23_family
 #print axioms Graphs.Conway99.conway99_no_seven_pure_antiAut_l23
 #print axioms Graphs.Conway99.conway99_no_eleven_pure_antiAut_l23
+#print axioms Graphs.Conway99.linAnti_det_one_sub_ne_zero
+#print axioms Graphs.Conway99.linAut_sub_linAnti_det_ne_zero
+#print axioms Graphs.Conway99.antiAut_has_adj_image
+#print axioms Graphs.Conway99.aut_antiAut_not_disjoint
+#print axioms Graphs.Conway99.inElem11_affine_profile
+#print axioms Graphs.Conway99.sts_three_dvd_choose_two
+#print axioms Graphs.Conway99.no_g144_l23_two_cliques
+#print axioms Graphs.Conway99.no_g144_l23_pure_aut
+#print axioms Graphs.Conway99.no_g144_l23_partition
+#print axioms Graphs.Conway99.conway99_eleven_l23_offdiag_eq
+#print axioms Graphs.Conway99.conway99_no_eleven_g144_l23
 #print axioms Graphs.Conway99.case2_a1_eq_six
 #print axioms Graphs.Conway99.exists_case2Frame
 #print axioms Graphs.Conway99.case2_k3_impossible
