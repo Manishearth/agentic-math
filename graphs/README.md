@@ -8,7 +8,7 @@ Formal Lean 4 search-space reductions for open problems in algebraic graph theor
 
 ## Directory
 
-- [`lean/`](lean/) — Kernel-only Lean 4 (`v4.37.0`) formalizations (23 library modules across 16 top-level entries + [`Graphs/Verify.lean`](lean/Graphs/Verify.lean); Mathlib only, zero `sorry`, zero `native_decide`, standard axioms only).
+- [`lean/`](lean/) — Kernel-only Lean 4 (`v4.37.0`) formalizations (25 library modules across 18 top-level entries + [`Graphs/Verify.lean`](lean/Graphs/Verify.lean); Mathlib only, zero `sorry`, zero `native_decide`, standard axioms only).
 
 ## Findings Summary
 
@@ -32,6 +32,8 @@ Formal Lean 4 search-space reductions for open problems in algebraic graph theor
 | **$L_2(3)$ tight-subgraph & outer laws** | Exact $\|N(u) \cap H\| = 1$, equitable 9-cell partition, $\|H_1 \cap H_2\| \in \{0, 1, 3\}$, $A_W^2 + A_W - 12I = 2J - B_H$, exact `180` rainbow triangles | Lean 4 kernel (`tight_subgraph_eq_one`, `inducedL23_inter_law`, `card_outerTriangles`) | [`L23Structure.lean`](lean/Graphs/Conway99/L23Structure.lean) |
 | **Elimination of $p = 3$ Case 2 stabilizing $L_2(3)$** | Any nontrivial order-3 automorphism stabilizing an induced $L_2(3)$ is fixed-point-free on all 99 vertices (eliminating $\mathrm{Fix} \cong K_3$) | Lean 4 kernel (`conway99_order3_stabilizing_L23_fixed_point_free`) | [`L23Order3.lean`](lean/Graphs/Conway99/L23Order3.lean) |
 | **Involution-stabilized $L_2(3)$ bijection & $K_7$ Turán** | Exact bijection between $t$-stabilized $L_2(3)$s and $q_2(S_{ij}) = O_{ij}$, tight-subgraph clause soundness, and $K_7$ Turán bound ($\le 9$ edges) | Lean 4 kernel (`involution_stabilized_L23_iff`, `k7_turan_universal_avoid_P3`) | [`L23Involution.lean`](lean/Graphs/Conway99/L23Involution.lean) |
+| **Disjoint $L_2(3)$ pair theory & $K_5 \Rightarrow K_5 \cup K_2$** | $4 K_2$ matching, $\mu = 2$ saturation, exact degree `3` and disjoint `6`-vertex forbidden-pair unions in `V_rem`, and $K_5 \Rightarrow K_5 \cup K_2$ forcing | Lean 4 kernel (`disj_l23_matching_and_mu_saturation`, `disj_l23_vRem_deg_eq_three`, `disj_l23_vRem_forbidden_union_six`, `k5_forces_k2`) | [`L23Disjoint.lean`](lean/Graphs/Conway99/L23Disjoint.lean) |
+| **$p = 3$ Case-1 Class-`3A`/`3B` bijections & `H#52`/`H#122`** | `9 / 27` holonomy dichotomy, Class-`3A` $\leftrightarrow K_3 \subset H_6$, Class-`3B` $\leftrightarrow K_3 \subset Q_2(I)$, zero Class-`3A` on `H#52`/`H#122`, and `H#121` two disjoint triangles | Lean 4 kernel (`q2TriGraph_iso_l23_iff`, `class3A_iff_h6_triangle`, `class3B_iff_q2_triangle`, `no_stabilized_l23_of_k3_free`, `h52_no_class3A`, `h122_no_class3A`, `h121Graph_two_disjoint_triangles`) | [`L23Class3B.lean`](lean/Graphs/Conway99/L23Class3B.lean) |
 | **Unique negative prism phase transition** | Exact 16-class $P_3 \sqcup K_1$ formulas + $(k-4)(k-16)/2$ phase transition showing $k = 14$ is the unique Conway-family SRG in the negative phase | Lean 4 kernel (`p3k1_sigClass_cards`, `conway99_unique_negative_phase`) | [`PrismPhase.lean`](lean/Graphs/Conway99/PrismPhase.lean) |
 
 ### Steiner `S(2, q+1, (q+1)(q²+1))` & `PG(3, q)` Spread Systems
