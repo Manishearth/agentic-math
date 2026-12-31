@@ -35,3 +35,4 @@ In accordance with `jlevy/squares` attribution guidelines, original packing disc
 
 - **Moore-57** automorphism formalizations build on the Hoffman–Singleton theorem and the modular trace–rank framework of Yawara Ishida (`arXiv:2606.29183`, [yawara/moore-graph-57](https://github.com/yawara/moore-graph-57)), as well as classical work of Aschbacher, Higman, and Makhnev–Paduchikh.
 - **Conway-99** automorphism reductions relate to classical work of Makhnev–Minakova, Behbahani–Lam (2011), Crnković–Maksimović, and Cesarz–Woldar (2025).
+- **Steiner `S(2, q+1, (q+1)(q²+1))` & `PG(3, q)`** spread-system obstructions build on Hoffman-bound coclique polarity in Moore graphs (Brouwer–Haemers) and classical finite-geometry theory of `PG(3, q)` line spreads, regulus reversal, and partial-spread deficiency (André, Bruck–Bose, Hall, Mesner, and Bruen).
