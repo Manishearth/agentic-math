@@ -106,6 +106,17 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_g8915_unique_profile
 #print axioms Graphs.Conway99.conway99_g8915_outer_deg_le_two
 #print axioms Graphs.Conway99.conway99_g8915_outer_deg_histogram
+#print axioms Graphs.Conway99.conway99_rayleigh_seven_mul_eq_sum_sq
+#print axioms Graphs.Conway99.conway99_rayleigh_le_three_int
+#print axioms Graphs.Conway99.pGraph_mask128_counts
+#print axioms Graphs.Conway99.pGraph_spec_witnesses_cert
+#print axioms Graphs.Conway99.g8915_profile1_forbidden_p_edges
+#print axioms Graphs.Conway99.g8915_profile1_df7_identities
+#print axioms Graphs.Conway99.g8915_profile1_no_mixed_pnon
+#print axioms Graphs.Conway99.g8915_profile1_edgeMatrix12
+#print axioms Graphs.Conway99.g8915_profile1_rayleigh_12class
+#print axioms Graphs.Conway99.conway99_g8915_pgraph_classification
+#print axioms Graphs.Conway99.conway99_g8915_w0_inner_edges_le_two
 #print axioms Graphs.Conway99.case2_a1_eq_six
 #print axioms Graphs.Conway99.exists_case2Frame
 #print axioms Graphs.Conway99.case2_k3_impossible
