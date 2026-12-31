@@ -15,6 +15,7 @@ import Graphs.Conway99.L23Class3B
 import Graphs.Conway99.Case2Coclique
 import Graphs.Conway99.Case2G4C4
 import Graphs.Conway99.P2Turan17
+import Graphs.Conway99.P2Turan18
 import Graphs.Conway99.PrismPhase
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
