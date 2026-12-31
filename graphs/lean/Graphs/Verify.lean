@@ -54,6 +54,17 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.h52_no_class3A
 #print axioms Graphs.Conway99.h122_no_class3A
 #print axioms Graphs.Conway99.h121Graph_two_disjoint_triangles
+#print axioms Graphs.Conway99.case2_a1_eq_six
+#print axioms Graphs.Conway99.exists_case2Frame
+#print axioms Graphs.Conway99.case2_k3_impossible
+#print axioms Graphs.Conway99.case2_w_partition_exact
+#print axioms Graphs.Conway99.case2_biC4_q1_impossible
+#print axioms Graphs.Conway99.case2_tBlock_disjoint_setS
+#print axioms Graphs.Conway99.case2_setS_independent
+#print axioms Graphs.Conway99.case2_cardC22Rx
+#print axioms Graphs.Conway99.case2_hoffman_coclique_C22
+#print axioms Graphs.Conway99.card_case2Parts5Domain
+#print axioms Graphs.Conway99.case2_parts5_mem_domain
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
