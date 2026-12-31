@@ -65,6 +65,17 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.case2_hoffman_coclique_C22
 #print axioms Graphs.Conway99.card_case2Parts5Domain
 #print axioms Graphs.Conway99.case2_parts5_mem_domain
+#print axioms Graphs.Conway99.Case2Frame.cardTIDeg
+#print axioms Graphs.Conway99.case2_g4c4_w_counts
+#print axioms Graphs.Conway99.case2_g4c4_q14_8_eq_zero_partition
+#print axioms Graphs.Conway99.case2_g4c4_q14_8_eq_one_partition
+#print axioms Graphs.Conway99.case2_g4c4_q8_master_identity
+#print axioms Graphs.Conway99.case2_g4c4_u2_89_impossible
+#print axioms Graphs.Conway99.case2_g4c4_q14_8_eq_one_pinning
+#print axioms Graphs.Conway99.card_case2G4Parts5Domain0
+#print axioms Graphs.Conway99.case2_g4c4_parts5_mem_domain0
+#print axioms Graphs.Conway99.card_case2G4Parts5Domain1
+#print axioms Graphs.Conway99.case2_g4c4_parts5_mem_domain1
 #print axioms Graphs.Conway99.card_survivorId
 #print axioms Graphs.Conway99.survivor17_edge_histogram
 #print axioms Graphs.Conway99.survivorGraph_pairwise_noniso
