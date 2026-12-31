@@ -6,3 +6,4 @@ import Squares.Upper.QAlpha
 import Squares.Lower.Selector
 import Squares.Lower.MarkCover
 import Squares.Cases.UpperAll
+import Squares.Cases.N42

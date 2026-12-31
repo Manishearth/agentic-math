@@ -29,3 +29,6 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Squares.Cases.N294.packing_n294
 #print axioms Squares.Lower.selectorMeasure_no_packing_lt
 #print axioms Squares.Lower.markCover_no_packing_of_cores
+#print axioms Squares.Cases.N42.full_cover_n42
+#print axioms Squares.Cases.N42.part2_subsets_covered
+#print axioms Squares.Cases.N42.no_packing_n42_of_cores

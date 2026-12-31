@@ -28,6 +28,7 @@ lake env leanchecker Squares.Verify
 - **Lower-bound soundness (`Squares/Lower/`):**
   - [`Selector.lean`](Squares/Lower/Selector.lean) — Directional-selector lower-bound soundness (`claims_disjoint_of_closed_disjoint` via Hahn–Banach, `exists_strictly_tilted_closed_disjoint`, $D_4$ fundamental-domain reduction, and master counting theorem `selectorMeasure_no_packing_lt` backing `n = 57`).
   - [`MarkCover.lean`](Squares/Lower/MarkCover.lean) — Mark-cover C4-Voronoi reduction (`BinTree`, pure-`Int` strip-cover verifier `checkStripCoverRange_sound`, $D_4$ symmetry verifier `checkSymPerm_sound`, subset-subsumption verifier `checkSubsetsRange_sound`, and master theorem `markCover_no_packing_of_cores`).
-- **Verified upper-bound theorems (`Squares/Cases/`) & Audit:**
+- **Verified case theorems (`Squares/Cases/`) & Audit:**
   - [`UpperAll.lean`](Squares/Cases/UpperAll.lean) — Aggregates all 15 upper-bound case theorems (`N536`, `N54`, `N178`, and 12 exact $\mathbb{Q}(\sqrt{2})$ cases). See [`../upper/README.md`](../upper/README.md) for the full table.
-  - [`Verify.lean`](Squares/Verify.lean) — `#print axioms` audit for every top-level theorem.
+  - [`N42.lean`](Squares/Cases/N42.lean) — Kernel-verified Parts 1 & 2 (`460` rotated-frame Weierstrass cover intervals / `14,821` slices, $V_4$ symmetry, and all `14,190` 3-subsets across `23` stream chunks) and master C4-Voronoi reduction `no_packing_n42_of_cores` for $s(42) \ge 69/10 = 6.90$.
+  - [`Verify.lean`](Squares/Verify.lean) — `#print axioms` audit for every top-level theorem (`20` theorems: 15 upper bounds, 2 lower-bound soundness theorems, and 3 `N42` reduction theorems).

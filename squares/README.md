@@ -17,6 +17,7 @@ Verified upper and lower bounds for the unit-square-in-a-square packing problem:
 | Target | Our Bound | Prior Art | Verification | Details |
 |---|---|---|---|---|
 | **$n = 57$** | $s(57) \ge \dfrac{2027}{256} = 7.91796875$ | [`7.914`](https://squaremath.org/cases/57.html) | Independent exact `BigRational` + `i128` (`2^-40`) 3D B&B (`726,223` boxes, `0` uncovered, `42.9s`) | 991-segment 14-ray directional-selector measure (method via [`jlevy/squares#1485`](https://github.com/jlevy/squares/issues/1485)); [`lower/n57/`](lower/n57/), [`rust/selector-verify/`](rust/selector-verify/) |
+| **$n = 42$** | $s(42) \ge \dfrac{69}{10} = 6.90$ | [verified](https://squaremath.org/cases/42.html) (`6.875`), [unverified](https://github.com/jlevy/squares/issues/1466) (`6.95`) | Lean 4 kernel Parts 1 & 2 + reduction ([`N42.lean`](lean/Squares/Cases/N42.lean)) + independent exact-integer raw-ray Rust replay (`2,955` cores / `14,253` leaves, `0` errors) | 45-mark $V_4$-symmetric hex mark-cover B&B (`+0.025` over verified LB); [`lower/n42/`](lower/n42/), [`rust/mark-cover/`](rust/mark-cover/) |
 
 ### Verified Upper Bounds (`s(n) <= L`)
 
