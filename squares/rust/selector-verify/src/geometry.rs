@@ -1,17 +1,43 @@
 //! `D_4` symmetry action, 14-ray geometry tables, exact cone interpolation, and compiled witness data.
 
-use crate::fixed::{div_ceil, div_floor, rational_to_fixed_bounds, SCALE};
+use crate::fixed::{
+    div_ceil, div_ceil_pow2, div_floor, div_floor_pow2, rational_to_fixed_bounds, HALF_SCALE, SCALE,
+};
 use crate::witness::SelectorWitness;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+/// Safe signed magnitude cap for `i64` fixed-point coordinates (`2^54 ≈ 16384 * SCALE`),
+/// leaving >= 9 bits of headroom so sums, differences, and `* 8` ray products never overflow `i64`.
+const MAX_COMPILED_COORD: i128 = 1i128 << 54;
+
+#[inline]
+fn to_coord_i64(v: i128, label: &str) -> Result<i64, String> {
+    if v.abs() > MAX_COMPILED_COORD {
+        return Err(format!("{label} exceeds safe i64 coordinate range: {v}"));
+    }
+    Ok(v as i64)
+}
 
 /// The 9 quadrant rays `(A9[k], B9[k])`:
 /// `(1,0), (8,1), (4,1), (2,1), (1,1), (1,2), (1,4), (1,8), (0,1)`.
 pub const A9: [i128; 9] = [1, 8, 4, 2, 1, 1, 1, 1, 0];
 pub const B9: [i128; 9] = [0, 1, 1, 1, 1, 2, 4, 8, 1];
 
+/// Exact `i64` copies of `A9` and `B9` for zero-`__muloti4` 64-bit inner loops.
+pub const A9_I64: [i64; 9] = [1, 8, 4, 2, 1, 1, 1, 1, 0];
+pub const B9_I64: [i64; 9] = [0, 1, 1, 1, 1, 2, 4, 8, 1];
+
+/// Exact base-2 logarithm of `A9[k]` for `k = 0..8` (`A9[k] = 2^LOG_A9[k]`).
+pub const LOG_A9: [u32; 9] = [0, 3, 2, 1, 0, 0, 0, 0, 0];
+
 /// Cone determinants `DET8[k] = A9[k]*B9[k+1] - B9[k]*A9[k+1] > 0` for `k = 0..8`.
 pub const DET8: [i128; 8] = [1, 4, 2, 1, 1, 2, 4, 1];
+
+/// Exact base-2 logarithm of `DET8[k]` for `k = 0..8` (`DET8[k] = 2^LOG_DET8[k]`).
+pub const LOG_DET8: [u32; 8] = [0, 2, 1, 0, 0, 1, 2, 0];
 
 /// Upper-rounded `100 * sqrt((A9[k]^2 + B9[k]^2) / 2)` for the 7 interior rays `k = 1..=7`.
 pub const RAY_LEN100: [i128; 9] = [0, 571, 292, 159, 100, 159, 292, 571, 0];
@@ -40,6 +66,17 @@ impl SlopeCone {
     #[inline]
     pub const fn steep_cone_idx(self) -> usize {
         7 - (self as usize)
+    }
+
+    /// Exact `[lo, hi]` slope bounds (in units of `SCALE`) of this cone.
+    #[inline]
+    pub const fn t_bounds(self) -> (i128, i128) {
+        match self {
+            SlopeCone::C0 => (0, SCALE >> 3),
+            SlopeCone::C1 => (SCALE >> 3, SCALE >> 2),
+            SlopeCone::C2 => (SCALE >> 2, SCALE >> 1),
+            SlopeCone::C3 => (SCALE >> 1, SCALE),
+        }
     }
 }
 
@@ -76,12 +113,62 @@ pub fn eval_cone_bounds(
     vx_s: i128,
     vy_s: i128,
 ) -> (i128, i128) {
+    let shift_log = if shift_denom > 0 && (shift_denom & (shift_denom - 1)) == 0 {
+        Some(shift_denom.trailing_zeros())
+    } else {
+        None
+    };
+    eval_cone_bounds_fast(f9_num, shift_denom, shift_log, k, vx_s, vy_s)
+}
+
+/// Zero-division fast path for `eval_cone_bounds` when `shift_denom = 2^shift_log`
+/// (exact bit-for-bit match with `eval_cone_bounds`).
+#[inline(always)]
+pub fn eval_cone_bounds_fast(
+    f9_num: &[i128; 9],
+    shift_denom: i128,
+    shift_log: Option<u32>,
+    k: usize,
+    vx_s: i128,
+    vy_s: i128,
+) -> (i128, i128) {
     let w0 = B9[k + 1] * vx_s - A9[k + 1] * vy_s;
     let w1 = A9[k] * vy_s - B9[k] * vx_s;
     debug_assert!(w0 >= 0 && w1 >= 0, "vector ({}, {}) outside cone {}", vx_s, vy_s, k);
     let num = w0 * f9_num[k] + w1 * f9_num[k + 1];
-    let den = DET8[k] * shift_denom;
-    (div_floor(num, den), div_ceil(num, den))
+    if let Some(slog) = shift_log {
+        let total_shift = LOG_DET8[k] + slog;
+        (div_floor_pow2(num, total_shift), div_ceil_pow2(num, total_shift))
+    } else {
+        let den = DET8[k] * shift_denom;
+        (div_floor(num, den), div_ceil(num, den))
+    }
+}
+
+/// Zero-division, zero-`__muloti4` cone evaluation using widening `i64 * i64 -> i128`.
+#[inline(always)]
+pub fn eval_cone_bounds_i64(
+    f9_num: &[i64; 9],
+    shift_denom: i128,
+    shift_log: Option<u32>,
+    k: usize,
+    vx_s: i64,
+    vy_s: i64,
+) -> (i64, i64) {
+    let w0 = B9_I64[k + 1] * vx_s - A9_I64[k + 1] * vy_s;
+    let w1 = A9_I64[k] * vy_s - B9_I64[k] * vx_s;
+    debug_assert!(w0 >= 0 && w1 >= 0, "vector ({}, {}) outside cone {}", vx_s, vy_s, k);
+    let num = (w0 as i128) * (f9_num[k] as i128) + (w1 as i128) * (f9_num[k + 1] as i128);
+    if let Some(slog) = shift_log {
+        let total_shift = LOG_DET8[k] + slog;
+        (
+            div_floor_pow2(num, total_shift) as i64,
+            div_ceil_pow2(num, total_shift) as i64,
+        )
+    } else {
+        let den = DET8[k] * shift_denom;
+        (div_floor(num, den) as i64, div_ceil(num, den) as i64)
+    }
 }
 
 /// Exact `(lo, hi)` bounds in units of `SCALE` for the `t = 0` intercept `f0` of the affine
@@ -131,21 +218,76 @@ pub struct CompiledSegment {
     pub is_zero: bool,
 }
 
+/// Single horizontal segment piece inside a `(height, shift)` group (`i64` exact `2^-40` coords,
+/// `i128` weights & accumulators).
+#[derive(Debug, Clone, Copy)]
+pub struct CompiledPiece {
+    pub a_hi: i64,
+    pub b_lo: i64,
+    pub full_len_lo: i64,
+    pub full_contrib_lo: i128,
+    pub w_lo: i64,
+    pub w_hi: i64,
+}
+
+/// Up to 64 pieces sharing the exact same `(h_lo, h_hi)` and `(f_pos, f_neg)` shift vectors.
+#[derive(Debug, Clone)]
+pub struct CompiledShiftGroup {
+    pub first_a_hi: i64,
+    pub last_b_lo: i64,
+    pub f_pos_num: [i64; 9],
+    pub f_neg_num: [i64; 9],
+    pub f_pos_div_a_lo: [i64; 9],
+    pub f_pos_div_a_hi: [i64; 9],
+    pub f_neg_div_a_lo: [i64; 9],
+    pub f_neg_div_a_hi: [i64; 9],
+    pub f_pos7_lo: i64,
+    pub f_pos7_hi: i64,
+    pub f_neg7_lo: i64,
+    pub f_neg7_hi: i64,
+    /// Precomputed `steep_intercept_bounds` for each `SlopeCone` (`0..4`):
+    /// `pos` is used when `g.is_odd`, `neg` when `!g.is_odd`.
+    pub steep_f0_pos_lo: [i128; 4],
+    pub steep_f0_pos_hi: [i128; 4],
+    pub steep_f0_neg_lo: [i128; 4],
+    pub steep_f0_neg_hi: [i128; 4],
+    pub is_zero: bool,
+    /// Pieces sorted by `(a_hi, b_lo)`, guaranteed `1 <= pieces.len() <= 64`.
+    pub pieces: Vec<CompiledPiece>,
+}
+
+/// All segments sharing the exact same horizontal line `(h_lo, h_hi)`.
+#[derive(Debug, Clone)]
+pub struct CompiledLine {
+    pub h_lo: i64,
+    pub h_hi: i64,
+    pub first_a_hi: i64,
+    pub last_b_lo: i64,
+    /// Shift groups on this line (zero-shift group, if any, placed first).
+    pub shifts: Vec<CompiledShiftGroup>,
+}
+
 /// Complete compiled witness ready for fast parallel fixed-point verification.
 #[derive(Debug, Clone)]
 pub struct CompiledWitness {
     pub n: u64,
     pub side_lo: i128,
     pub side_hi: i128,
+    pub side_lo_i64: i64,
+    pub side_hi_i64: i64,
     /// Conservative upper bound `ceil((L / 2) * SCALE)` covering the fundamental domain upper edge.
     pub half_side_hi: i128,
     pub shift_denom: i128,
+    /// Exact `log2(shift_denom)` if `shift_denom` is a power of two.
+    pub shift_log: Option<u32>,
     /// Conservative upper bound on the required weighted sum in accumulator units.
     pub threshold_acc: i128,
     /// Accumulator scale denominator (`weight_scale * SCALE`, for diagnostic reporting only).
     pub weight_scale_den: i128,
     /// Segments sorted by `h_lo` ascending for binary-search height filtering.
     pub segments: Vec<CompiledSegment>,
+    /// Hierarchical grouping `line (h_lo, h_hi) -> shift group -> pieces` sorted by `h_lo`.
+    pub lines: Vec<CompiledLine>,
     /// Sorted unique critical heights `c in [SCALE/2, half_side_hi]` for Step 6 small-slope charts.
     pub critical_heights: Vec<i128>,
 }
@@ -156,11 +298,18 @@ impl CompiledWitness {
         let side_num = w.side_num as i128;
         let side_den = w.side_den as i128;
         let (side_lo, side_hi) = rational_to_fixed_bounds(side_num, side_den);
+        let side_lo_i64 = to_coord_i64(side_lo, "side_lo")?;
+        let side_hi_i64 = to_coord_i64(side_hi, "side_hi")?;
         let (_, half_side_hi) = rational_to_fixed_bounds(side_num, 2 * side_den);
 
         let coord_denom = w.coord_denom as i128;
         let weight_denom = w.weight_denom as i128;
         let shift_denom = w.shift_denom as i128;
+        let shift_log = if shift_denom > 0 && (shift_denom & (shift_denom - 1)) == 0 {
+            Some(shift_denom.trailing_zeros())
+        } else {
+            None
+        };
 
         // Choose exact weight-numerator accumulation whenever `weight_denom` and weights are moderate;
         // otherwise fall back to `SCALE`-scaled conservative `(w_lo, w_hi)` bounds.
@@ -182,7 +331,7 @@ impl CompiledWitness {
 
         let mut segments = Vec::with_capacity(w.segments.len());
         let mut crit_set: Vec<i128> = Vec::new();
-        let half_s = SCALE / 2;
+        let half_s = HALF_SCALE;
         crit_set.push(half_s);
 
         for seg in &w.segments {
@@ -267,6 +416,132 @@ impl CompiledWitness {
 
         segments.sort_by_key(|s| s.h_lo);
 
+        // Build hierarchical `CompiledLine -> CompiledShiftGroup -> CompiledPiece` index.
+        type ShiftKey = (u8, [i128; 9], [i128; 9]);
+        let mut line_map: BTreeMap<(i128, i128), BTreeMap<ShiftKey, Vec<usize>>> = BTreeMap::new();
+        for (idx, seg) in segments.iter().enumerate() {
+            let skey: ShiftKey = (if seg.is_zero { 0 } else { 1 }, seg.f_pos_num, seg.f_neg_num);
+            line_map
+                .entry((seg.h_lo, seg.h_hi))
+                .or_default()
+                .entry(skey)
+                .or_default()
+                .push(idx);
+        }
+
+        let cones = [SlopeCone::C0, SlopeCone::C1, SlopeCone::C2, SlopeCone::C3];
+        let mut lines = Vec::with_capacity(line_map.len());
+        for ((h_lo_128, h_hi_128), shift_map) in line_map {
+            let h_lo = to_coord_i64(h_lo_128, "h_lo")?;
+            let h_hi = to_coord_i64(h_hi_128, "h_hi")?;
+            let mut shifts = Vec::new();
+            let mut line_first_a = i64::MAX;
+            let mut line_last_b = i64::MIN;
+
+            for (_, seg_indices) in shift_map {
+                let rep = &segments[seg_indices[0]];
+                let mut pieces: Vec<CompiledPiece> = Vec::with_capacity(seg_indices.len());
+                for idx in seg_indices {
+                    let s = &segments[idx];
+                    let a_hi = to_coord_i64(s.a_hi, "a_hi")?;
+                    let b_lo = to_coord_i64(s.b_lo, "b_lo")?;
+                    let w_lo = i64::try_from(s.w_lo)
+                        .map_err(|_| format!("w_lo exceeds i64 range: {}", s.w_lo))?;
+                    let w_hi = i64::try_from(s.w_hi)
+                        .map_err(|_| format!("w_hi exceeds i64 range: {}", s.w_hi))?;
+                    let full_len_lo = b_lo - a_hi;
+                    pieces.push(CompiledPiece {
+                        a_hi,
+                        b_lo,
+                        full_len_lo,
+                        full_contrib_lo: (full_len_lo as i128) * (w_lo as i128),
+                        w_lo,
+                        w_hi,
+                    });
+                }
+                pieces.sort_by_key(|p| (p.a_hi, p.b_lo));
+
+                let mut f_pos_num_i64 = [0i64; 9];
+                let mut f_neg_num_i64 = [0i64; 9];
+                let mut f_pos_div_a_lo = [0i64; 9];
+                let mut f_pos_div_a_hi = [0i64; 9];
+                let mut f_neg_div_a_lo = [0i64; 9];
+                let mut f_neg_div_a_hi = [0i64; 9];
+                for k in 1..=7 {
+                    f_pos_num_i64[k] = i64::try_from(rep.f_pos_num[k])
+                        .map_err(|_| format!("f_pos_num overflows i64: {}", rep.f_pos_num[k]))?;
+                    f_neg_num_i64[k] = i64::try_from(rep.f_neg_num[k])
+                        .map_err(|_| format!("f_neg_num overflows i64: {}", rep.f_neg_num[k]))?;
+                    f_pos_div_a_lo[k] = to_coord_i64(rep.f_pos_div_a_lo[k], "f_pos_div_a_lo")?;
+                    f_pos_div_a_hi[k] = to_coord_i64(rep.f_pos_div_a_hi[k], "f_pos_div_a_hi")?;
+                    f_neg_div_a_lo[k] = to_coord_i64(rep.f_neg_div_a_lo[k], "f_neg_div_a_lo")?;
+                    f_neg_div_a_hi[k] = to_coord_i64(rep.f_neg_div_a_hi[k], "f_neg_div_a_hi")?;
+                }
+                let f_pos7_lo = to_coord_i64(rep.f_pos7_lo, "f_pos7_lo")?;
+                let f_pos7_hi = to_coord_i64(rep.f_pos7_hi, "f_pos7_hi")?;
+                let f_neg7_lo = to_coord_i64(rep.f_neg7_lo, "f_neg7_lo")?;
+                let f_neg7_hi = to_coord_i64(rep.f_neg7_hi, "f_neg7_hi")?;
+
+                let mut steep_f0_pos_lo = [0i128; 4];
+                let mut steep_f0_pos_hi = [0i128; 4];
+                let mut steep_f0_neg_lo = [0i128; 4];
+                let mut steep_f0_neg_hi = [0i128; 4];
+                if !rep.is_zero {
+                    for (ci, &cone) in cones.iter().enumerate() {
+                        let (pl, ph) = steep_intercept_bounds(&rep.f_pos_num, shift_denom, cone);
+                        let (nl, nh) = steep_intercept_bounds(&rep.f_neg_num, shift_denom, cone);
+                        steep_f0_pos_lo[ci] = pl;
+                        steep_f0_pos_hi[ci] = ph;
+                        steep_f0_neg_lo[ci] = nl;
+                        steep_f0_neg_hi[ci] = nh;
+                    }
+                }
+
+                // Chunk into groups of <= 64 pieces so a `u64` piece bitmask always suffices.
+                for chunk in pieces.chunks(64) {
+                    let first_a_hi = chunk.iter().map(|p| p.a_hi).min().unwrap();
+                    let last_b_lo = chunk.iter().map(|p| p.b_lo).max().unwrap();
+                    if first_a_hi < line_first_a {
+                        line_first_a = first_a_hi;
+                    }
+                    if last_b_lo > line_last_b {
+                        line_last_b = last_b_lo;
+                    }
+                    shifts.push(CompiledShiftGroup {
+                        first_a_hi,
+                        last_b_lo,
+                        f_pos_num: f_pos_num_i64,
+                        f_neg_num: f_neg_num_i64,
+                        f_pos_div_a_lo,
+                        f_pos_div_a_hi,
+                        f_neg_div_a_lo,
+                        f_neg_div_a_hi,
+                        f_pos7_lo,
+                        f_pos7_hi,
+                        f_neg7_lo,
+                        f_neg7_hi,
+                        steep_f0_pos_lo,
+                        steep_f0_pos_hi,
+                        steep_f0_neg_lo,
+                        steep_f0_neg_hi,
+                        is_zero: rep.is_zero,
+                        pieces: chunk.to_vec(),
+                    });
+                }
+            }
+
+            if shifts.len() > u16::MAX as usize {
+                return Err("too many shift groups on a single line (> 65535)".to_string());
+            }
+            lines.push(CompiledLine {
+                h_lo,
+                h_hi,
+                first_a_hi: line_first_a,
+                last_b_lo: line_last_b,
+                shifts,
+            });
+        }
+
         crit_set.sort_unstable();
         crit_set.dedup();
 
@@ -274,27 +549,41 @@ impl CompiledWitness {
             n: w.n,
             side_lo,
             side_hi,
+            side_lo_i64,
+            side_hi_i64,
             half_side_hi,
             shift_denom,
+            shift_log,
             threshold_acc,
             weight_scale_den,
             segments,
+            lines,
             critical_heights: crit_set,
         })
     }
 
     /// Return the slice of segments that could possibly satisfy `h_hi > h_min_excl` and `h_lo < h_max_excl`.
-    /// Because `segments` is sorted by `h_lo` and `h_hi - h_lo <= 1`, this binary search is exact and O(log M).
     #[inline]
     pub fn segments_in_height_band(&self, h_min_excl: i128, h_max_excl: i128) -> &[CompiledSegment] {
-        // Any segment with h_hi > h_min_excl has h_lo >= h_hi - 1 >= h_min_excl (since h_hi - h_lo <= 1).
-        let lo_bound = h_min_excl;
-        let start = self.segments.partition_point(|s| s.h_lo < lo_bound);
+        let start = self.segments.partition_point(|s| s.h_lo < h_min_excl);
         let end = self.segments.partition_point(|s| s.h_lo < h_max_excl);
         if start >= end {
             &[]
         } else {
             &self.segments[start..end]
+        }
+    }
+
+    /// Return the index range into `self.lines` for lines that could possibly satisfy
+    /// `h_hi > h_min_excl` and `h_lo < h_max_excl`.
+    #[inline]
+    pub fn line_index_range_in_height_band(&self, h_min_excl: i64, h_max_excl: i64) -> Range<usize> {
+        let start = self.lines.partition_point(|l| l.h_lo < h_min_excl);
+        let end = self.lines.partition_point(|l| l.h_lo < h_max_excl);
+        if start >= end {
+            0..0
+        } else {
+            start..end
         }
     }
 }
