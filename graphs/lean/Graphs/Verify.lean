@@ -117,6 +117,17 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.g8915_profile1_rayleigh_12class
 #print axioms Graphs.Conway99.conway99_g8915_pgraph_classification
 #print axioms Graphs.Conway99.conway99_g8915_w0_inner_edges_le_two
+#print axioms Graphs.Conway99.l23MinusE_valid_ext_cards
+#print axioms Graphs.Conway99.l23MinusE_attachSet_card_le_two
+#print axioms Graphs.Conway99.l23MinusE_outer_counts
+#print axioms Graphs.Conway99.conway99_no_l23_minus_edge
+#print axioms Graphs.Conway99.conway99_g8915_no_triple_attach
+#print axioms Graphs.Conway99.conway99_g8915_unique_profile_of_no_local_l23
+#print axioms Graphs.Conway99.pGraph_unique_edge_masks_counts
+#print axioms Graphs.Conway99.g8915_w0_pdeg_eq_two_add_w0deg
+#print axioms Graphs.Conway99.conway99_g8915_unique_p_edge_and_w0_indep
+#print axioms Graphs.Conway99.conway99_g8915_pgraph_three_orbits
+#print axioms Graphs.Conway99.conway99_g8915_p_common_neighbors_in_singletons
 #print axioms Graphs.Conway99.case2_a1_eq_six
 #print axioms Graphs.Conway99.exists_case2Frame
 #print axioms Graphs.Conway99.case2_k3_impossible
