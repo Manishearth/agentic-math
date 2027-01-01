@@ -169,6 +169,15 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_g8915_s39_edgeEigenVec
 #print axioms Graphs.Conway99.conway99_g8915_u27_kernel_global
 #print axioms Graphs.Conway99.conway99_g8915_ug_gram_kernel
+#print axioms Graphs.Conway99.g8911_g8910_g8912_atlas_iso_and_noniso
+#print axioms Graphs.Conway99.g7206_valid_ext_cards
+#print axioms Graphs.Conway99.conwayFamily_g7206_outer_deg_le_two
+#print axioms Graphs.Conway99.conwayFamily_g7206_forced_pairs
+#print axioms Graphs.Conway99.conwayFamily_g8_912_910_911_identities
+#print axioms Graphs.Conway99.conwayFamily_g8_912_910_911_atlas_identities
+#print axioms Graphs.Conway99.conway99_g7206_unique_outer_profile
+#print axioms Graphs.Conway99.conway99_g8_912_bound_implies_910_911_7206
+#print axioms Graphs.Conway99.l23_no_g7206_g8911_g8910_g8912
 #print axioms Graphs.Conway99.q3_valid_ext_cards
 #print axioms Graphs.Conway99.conway99_subset_rayleigh_bound
 #print axioms Graphs.Conway99.conway99_q3_outer_deg_le_two
