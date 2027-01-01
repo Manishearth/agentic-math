@@ -38,6 +38,8 @@ import Graphs.Conway99.P2Turan21
 import Graphs.Conway99.K13Spectral36
 import Graphs.Conway99.K13MPlusKernel
 import Graphs.Conway99.P2V0Kernel50
+import Graphs.Conway99.DCSoundness
+import Graphs.Conway99.P2ForestRank
 import Graphs.Conway99.PrismPhase
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
