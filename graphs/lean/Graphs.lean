@@ -28,6 +28,7 @@ import Graphs.Conway99.P2Turan17
 import Graphs.Conway99.P2Turan18
 import Graphs.Conway99.P2Turan19
 import Graphs.Conway99.P2Turan20
+import Graphs.Conway99.P2Turan21
 import Graphs.Conway99.PrismPhase
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency

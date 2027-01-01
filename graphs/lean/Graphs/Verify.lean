@@ -229,6 +229,21 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.f20_pairwise_incomparable
 #print axioms Graphs.Conway99.l23PairGraph_avoidsF20_of_avoidsF18_and_k14
 #print axioms Graphs.Conway99.l23PairGraph_bounds_of_avoidsF18_and_k14
+#print axioms Graphs.Conway99.card_survivor21Id
+#print axioms Graphs.Conway99.survivor21Graph_edge_card
+#print axioms Graphs.Conway99.survivor21_edge_histogram
+#print axioms Graphs.Conway99.survivor21Graph_pairwise_noniso
+#print axioms Graphs.Conway99.avoidsF21_imp_avoidsF20
+#print axioms Graphs.Conway99.survivor21Graph_avoidsF21
+#print axioms Graphs.Conway99.p2_turan21_classification
+#print axioms Graphs.Conway99.avoidsF21_iff_exists_survivor21
+#print axioms Graphs.Conway99.p2_turan21_triangle_free_forest
+#print axioms Graphs.Conway99.p2_turan21_edge_le_three
+#print axioms Graphs.Conway99.p2_turan21_maxDeg_le_three
+#print axioms Graphs.Conway99.p2_turan21_unique_max_edge_k13
+#print axioms Graphs.Conway99.f21_pairwise_incomparable
+#print axioms Graphs.Conway99.l23PairGraph_avoidsF21_of_avoidsF20_and_k3
+#print axioms Graphs.Conway99.l23PairGraph_bounds_of_avoidsF18_k14_k3
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
