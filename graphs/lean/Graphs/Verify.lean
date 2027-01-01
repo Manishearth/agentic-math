@@ -223,6 +223,15 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.case2_g5q0_mminus16_mplus16_psd
 #print axioms Graphs.Conway99.case2_6_0_6_spectral16_refutations
 #print axioms Graphs.Conway99.case2_7_0_7_and_3_4_9_spectral16_refutations
+#print axioms Graphs.Conway99.conway99_three_indep_orbits_q2_triangle_kernel
+#print axioms Graphs.Conway99.conway99_subset18_edge_bound_and_kernel_lift
+#print axioms Graphs.Conway99.p3Case1_q2_triangle_kernel
+#print axioms Graphs.Conway99.p3Case1_tSet_edge_bound_and_threeReg_kernel
+#print axioms Graphs.Conway99.p3Case1_h122_tSet_kernel_global
+#print axioms Graphs.Conway99.p3Case2_q2_triangle_outer_sum
+#print axioms Graphs.Conway99.p3Case2_q2_graph_k3_free
+#print axioms Graphs.Conway99.conway99_g8915_u27Plus_kernel_global
+#print axioms Graphs.Conway99.conway99_g8915_mplus_s39_finrank_ge_three
 #print axioms Graphs.Conway99.card_survivorId
 #print axioms Graphs.Conway99.survivor17_edge_histogram
 #print axioms Graphs.Conway99.survivorGraph_pairwise_noniso

@@ -29,6 +29,7 @@ import Graphs.Conway99.Q3Rayleigh
 import Graphs.Conway99.Case2Coclique
 import Graphs.Conway99.Case2G4C4
 import Graphs.Conway99.P3Case2Spectral16
+import Graphs.Conway99.P3Q2TriangleKernel
 import Graphs.Conway99.P2Turan17
 import Graphs.Conway99.P2Turan18
 import Graphs.Conway99.P2Turan19
