@@ -41,6 +41,7 @@ import Graphs.Conway99.P2V0Kernel50
 import Graphs.Conway99.DCSoundness
 import Graphs.Conway99.P2ForestRank
 import Graphs.Conway99.P3RecSpecV0
+import Graphs.Conway99.G860Prof3
 import Graphs.Conway99.PrismPhase
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
