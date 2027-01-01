@@ -334,6 +334,14 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.k13_rr_unique_0r_neighbor_and_no_q2
 #print axioms Graphs.Conway99.k13_mplus_kernel_no_q2_all36
 #print axioms Graphs.Conway99.k13_subgraph_kernel_mutex_and_no_q2_all36
+#print axioms Graphs.Conway99.p2_vplus_mminus_psd_and_kernel_lift
+#print axioms Graphs.Conway99.p2_vplus_mplus_psd_and_kernel_lift
+#print axioms Graphs.Conway99.p2_vminus_psd_and_kernel_lift
+#print axioms Graphs.Conway99.p2_vplus_v0_kernels_global
+#print axioms Graphs.Conway99.p2_vplus_ker8_exact_and_finrank
+#print axioms Graphs.Conway99.p2_vplus_g1_7_pos_def
+#print axioms Graphs.Conway99.twin_pair_double_count_and_zero_slack
+#print axioms Graphs.Conway99.conway99_twin_pair_s_obstruction
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
