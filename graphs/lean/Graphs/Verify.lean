@@ -145,6 +145,17 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_g8915_d4_k2_mate_exclusion
 #print axioms Graphs.Conway99.conway99_g8915_mask2_d4_k2_mate_exclusion
 #print axioms Graphs.Conway99.conway99_g8915_c4_edge_orbit_d4_k2_mate_exclusion
+#print axioms Graphs.Conway99.conway99_g8915_unique_p_edge_of_no_local_l23
+#print axioms Graphs.Conway99.conway99_g8915_p_cn_singletons_of_no_local_l23
+#print axioms Graphs.Conway99.conway99_g8915_sp_sq_pointwise_lock
+#print axioms Graphs.Conway99.conway99_g8915_sp_sq_cross_edge_lock
+#print axioms Graphs.Conway99.conway99_g8915_sp_sq_exact_by_mask
+#print axioms Graphs.Conway99.conway99_g8915_sp_sq_exact_three_canonical_masks
+#print axioms Graphs.Conway99.conway99_g8915_mask1_no_sp_sq_edges
+#print axioms Graphs.Conway99.conway99_g8915_mask1_d4_k2_mate_exclusion
+#print axioms Graphs.Conway99.conway99_g8915_mask1_open_w0_perfect_matching
+#print axioms Graphs.Conway99.conway99_g8915_mask2_unique_cross_edge_saturation
+#print axioms Graphs.Conway99.conway99_g8915_mask8_two_cross_edges_saturation
 #print axioms Graphs.Conway99.q3_valid_ext_cards
 #print axioms Graphs.Conway99.conway99_subset_rayleigh_bound
 #print axioms Graphs.Conway99.conway99_q3_outer_deg_le_two
