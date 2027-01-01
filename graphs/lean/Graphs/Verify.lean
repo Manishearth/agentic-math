@@ -361,6 +361,13 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_case1_rec_spec_v0_sound
 #print axioms Graphs.Conway99.srg_p3_vomega_psd_int
 #print axioms Graphs.Conway99.conway99_case1_vomega_psd_int
+#print axioms Graphs.Conway99.g860_valid_ext_cards
+#print axioms Graphs.Conway99.conway99_g860_prof3_iff_exact_19cells
+#print axioms Graphs.Conway99.conway99_g860_prof3_edgeMatrix5
+#print axioms Graphs.Conway99.conway99_g860_prof3_mminus_5class
+#print axioms Graphs.Conway99.conway99_g860_prof3_spectral_refutation
+#print axioms Graphs.Conway99.conway99_g860_prof3_combinatorial_refutation
+#print axioms Graphs.Conway99.conway99_g860_no_prof3_and_deg4_le_one
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
