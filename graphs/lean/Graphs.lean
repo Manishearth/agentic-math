@@ -21,6 +21,7 @@ import Graphs.Conway99.L23MinusE
 import Graphs.Conway99.G8915UniquePEdge
 import Graphs.Conway99.G8915K2Mate
 import Graphs.Conway99.Q3Profile
+import Graphs.Conway99.Q3Rayleigh
 import Graphs.Conway99.Case2Coclique
 import Graphs.Conway99.Case2G4C4
 import Graphs.Conway99.P2Turan17

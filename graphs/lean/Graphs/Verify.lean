@@ -140,6 +140,13 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_q3_singleton_inner_edges
 #print axioms Graphs.Conway99.conway99_q3_pointwise_w0_p20_degrees
 #print axioms Graphs.Conway99.conway99_q3_w0_p20_edge_identities_and_rayleigh
+#print axioms Graphs.Conway99.conway99_q3_edgeMatrix5
+#print axioms Graphs.Conway99.conway99_q3_rayleigh_5class
+#print axioms Graphs.Conway99.conway99_q3_rayleigh_quad_form
+#print axioms Graphs.Conway99.conway99_q3_schur_cone
+#print axioms Graphs.Conway99.conway99_q3_p20_and_w0_edge_bounds
+#print axioms Graphs.Conway99.conway99_q3_a8_and_e12_edge_bounds
+#print axioms Graphs.Conway99.conway99_q3_a8_plus_cross_edge_bound
 #print axioms Graphs.Conway99.case2_a1_eq_six
 #print axioms Graphs.Conway99.exists_case2Frame
 #print axioms Graphs.Conway99.case2_k3_impossible
