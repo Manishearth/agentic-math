@@ -353,6 +353,14 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.p2_forest_subAll_eq_subF1Z0
 #print axioms Graphs.Conway99.p2_star_forest_rank_law
 #print axioms Graphs.Conway99.p2_wave30_nine_forests_table
+#print axioms Graphs.Conway99.srg_integer_eigenvalues_sound
+#print axioms Graphs.Conway99.srg_mminus_mplus_sos_psd_int
+#print axioms Graphs.Conway99.u8MaskLb_u8MaskUb_spec
+#print axioms Graphs.Conway99.srg_p3_rec_spec_v0_sound
+#print axioms Graphs.Conway99.conway99_case2_rec_spec_v0_sound
+#print axioms Graphs.Conway99.conway99_case1_rec_spec_v0_sound
+#print axioms Graphs.Conway99.srg_p3_vomega_psd_int
+#print axioms Graphs.Conway99.conway99_case1_vomega_psd_int
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
