@@ -8,6 +8,7 @@ import Graphs.Moore57.Coclique
 import Graphs.Conway99.Basic
 import Graphs.Conway99.Involution
 import Graphs.Conway99.L23Structure
+import Graphs.Conway99.TwoDisjointL23
 import Graphs.Conway99.L23Order3
 import Graphs.Conway99.L23Involution
 import Graphs.Conway99.L23Disjoint
