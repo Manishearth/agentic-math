@@ -267,6 +267,19 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.f21_pairwise_incomparable
 #print axioms Graphs.Conway99.l23PairGraph_avoidsF21_of_avoidsF20_and_k3
 #print axioms Graphs.Conway99.l23PairGraph_bounds_of_avoidsF18_k14_k3
+#print axioms Graphs.Conway99.k13_orbit_decomp_36
+#print axioms Graphs.Conway99.isOrbitQ2_iff_orbitQNat_eq_two
+#print axioms Graphs.Conway99.orbitQ_sum_deg
+#print axioms Graphs.Conway99.orbitQ_sum_cn
+#print axioms Graphs.Conway99.involutionFrame_vplus_rayleigh_int
+#print axioms Graphs.Conway99.involutionFrame_gamma2_rayleigh_int
+#print axioms Graphs.Conway99.k13_spectral_dual_refute
+#print axioms Graphs.Conway99.k13_cert_10_38_valid
+#print axioms Graphs.Conway99.k13_cert_10_36_valid
+#print axioms Graphs.Conway99.k13_global_no_q2_10_38
+#print axioms Graphs.Conway99.k13_global_no_q2_10_36
+#print axioms Graphs.Conway99.k13_global_no_q2_all36
+#print axioms Graphs.Conway99.k13_subgraph_no_q2_all36
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
 
 -- Steiner PG(3, q)
