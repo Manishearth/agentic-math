@@ -550,6 +550,19 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.p2_universal_k22_ban
 #print axioms Graphs.Conway99.p2_kg_same4_matching_and_kernel
 #print axioms Graphs.Conway99.p2_q2_pairs_mminus_schur_identity
+#print axioms Graphs.Conway99.p2_kg_inter3_sumQ_le_two
+#print axioms Graphs.Conway99.p2_kg_inter2_no_shared_edge_sumQ_le_two
+#print axioms Graphs.Conway99.p2_kg_inter2_shared_edge_and_inter1_cuts
+#print axioms Graphs.Conway99.p2_mixed_share1_kg_binary_cuts
+#print axioms Graphs.Conway99.p2_single_kg_c4_mate_exclusions
+#print axioms Graphs.Conway99.p2_kg_three_pair_must_cross
+#print axioms Graphs.Conway99.rat_tight_frame_idempotent_of_trace_sq
+#print axioms Graphs.Conway99.conway99_ob44_tight_frame_iff
+#print axioms Graphs.Conway99.conway99_iff_exists_rat_weighted_ob44_frame
+#print axioms Graphs.Conway99.conway99_q3_e12_deg_a8_le_four_and_face_blocking
+#print axioms Graphs.Conway99.conway99_q3_prism_face_blocking_bound
+#print axioms Graphs.Conway99.conway99_f7_nbhd_gram_rank_eq_14
+#print axioms Graphs.Conway99.conway99_f7_rank_lower_bound_14_15
 
 -- Steiner PG(3, q)
 #print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7
