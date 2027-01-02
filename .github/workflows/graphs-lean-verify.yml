@@ -43,7 +43,7 @@ jobs:
           import re, sys
 
           ALLOWED = {"propext", "Classical.choice", "Quot.sound"}
-          MIN_THEOREMS = 506
+          MIN_THEOREMS = 516
           text = open("/tmp/verify_axioms.txt", encoding="utf-8").read()
 
           dep_pat = re.compile(r"^'([^']+)' depends on axioms: \[([^\]]*)\]\s*$", re.M | re.S)
