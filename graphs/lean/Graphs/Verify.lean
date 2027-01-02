@@ -506,6 +506,15 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.p3Case1_disjoint_k2_kernel
 #print axioms Graphs.Conway99.p3Case1_h2_unique_wt4_and_partition
 #print axioms Graphs.Conway99.p3Case1_h2_jstar_kernel
+#print axioms Graphs.Conway99.conway99_shifting_binomial_identity
+#print axioms Graphs.Conway99.conway99_hoffman_coclique_bound
+#print axioms Graphs.Conway99.conway99_k11_e22_hoffman_coclique
+#print axioms Graphs.Conway99.conway99_k10_e19_outer_deg_le_two
+#print axioms Graphs.Conway99.conway99_subset_edge_bounds_12_to_20
+#print axioms Graphs.Conway99.conway99_c4_partition_and_prism_counts
+#print axioms Graphs.Conway99.conway99_triangle_edge_c4_double_count
+#print axioms Graphs.Conway99.conway99_triangle_shell_per_triangle_cut
+#print axioms Graphs.Conway99.conway99_prism_g8915_pareto_cut
 
 -- Steiner PG(3, q)
 #print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7
