@@ -149,6 +149,25 @@ impl Poly {
         lo
     }
 
+    /// Fast exact i64 (min, max) of `v_x * rx + v_y * ry` over vertices (safe for |rx|,|ry| <= 1e9).
+    #[inline]
+    pub fn min_max_proj_i64(&self, rx: i64, ry: i64) -> (i64, i64) {
+        debug_assert!(self.len > 0);
+        let v0 = (self.verts[0][0] as i64) * rx + (self.verts[0][1] as i64) * ry;
+        let mut lo = v0;
+        let mut hi = v0;
+        for i in 1..self.len as usize {
+            let v = (self.verts[i][0] as i64) * rx + (self.verts[i][1] as i64) * ry;
+            if v < lo {
+                lo = v;
+            }
+            if v > hi {
+                hi = v;
+            }
+        }
+        (lo, hi)
+    }
+
     /// Build exact clipped polygon from a known proper non-empty `covered_mask` and
     /// precomputed maximum rational crossing fractions on each transition edge.
     pub fn finish_from_transitions(

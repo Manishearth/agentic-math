@@ -1,11 +1,229 @@
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
+use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 
 use crate::cert::AngleBinSpec;
 
-/// Standard K = 128 angle bins on Q = 2000.
-pub const DEFAULT_K: usize = 128;
-pub const DEFAULT_Q: i64 = 2000;
+/// Standard K = 128 and K = 256 Weierstrass angle bin parameters.
+pub const K128: usize = 128;
+pub const Q128: i64 = 2000;
+pub const K256: usize = 256;
+pub const Q256: i64 = 4000;
+
+/// Maximum supported angle bins in a single binary (both K = 128 and K = 256 supported at runtime).
+pub const MAX_K: usize = 256;
+pub const MAX_RAYS: usize = 4 * MAX_K;
+pub const MAX_ANCHORS: usize = 256;
+pub const MAX_COARSE: usize = 128;
+pub const MAX_CHUNKS: usize = 32;
+
+#[cfg(not(feature = "k256"))]
+pub const DEFAULT_K: usize = K128;
+#[cfg(not(feature = "k256"))]
+pub const DEFAULT_Q: i64 = Q128;
+
+#[cfg(feature = "k256")]
+pub const DEFAULT_K: usize = K256;
+#[cfg(feature = "k256")]
+pub const DEFAULT_Q: i64 = Q256;
+
+/// Default Q denominator for a given bin count K.
+#[inline]
+pub fn default_q_for_k(k: usize) -> i64 {
+    if k > 128 {
+        Q256
+    } else {
+        Q128
+    }
+}
+
+/// Exact 256-bit angle-bin bitmask backed by `[u128; 2]`.
+///
+/// Zero-overhead for `K <= 128` (upper `u128` stays 0, skipped by `n_words = 2` or single branch)
+/// while natively supporting `K = 256` (`4K = 1024` rays) in the same binary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct AngleMask(pub [u128; 2]);
+
+impl AngleMask {
+    pub const EMPTY: Self = Self([0, 0]);
+    pub const ALL_256: Self = Self([u128::MAX, u128::MAX]);
+
+    #[inline(always)]
+    pub const fn from_u128(lo: u128) -> Self {
+        Self([lo, 0])
+    }
+
+    #[inline(always)]
+    pub const fn bit(b: usize) -> Self {
+        debug_assert!(b < MAX_K);
+        if b < 128 {
+            Self([1u128 << b, 0])
+        } else {
+            Self([0, 1u128 << (b - 128)])
+        }
+    }
+
+    /// Mask with bits `0..t` set (clamped to `0..=256`).
+    #[inline(always)]
+    pub const fn mask_below(t: usize) -> Self {
+        if t == 0 {
+            Self::EMPTY
+        } else if t < 128 {
+            Self([(1u128 << t) - 1, 0])
+        } else if t == 128 {
+            Self([u128::MAX, 0])
+        } else if t < 256 {
+            Self([u128::MAX, (1u128 << (t - 128)) - 1])
+        } else {
+            Self::ALL_256
+        }
+    }
+
+    #[inline(always)]
+    pub const fn all_below(k: usize) -> Self {
+        Self::mask_below(k)
+    }
+
+    #[inline(always)]
+    pub const fn is_empty(self) -> bool {
+        (self.0[0] | self.0[1]) == 0
+    }
+
+    #[inline(always)]
+    pub const fn contains(self, b: usize) -> bool {
+        debug_assert!(b < MAX_K);
+        ((self.0[b >> 7] >> (b & 127)) & 1) != 0
+    }
+
+    #[inline(always)]
+    pub fn set(&mut self, b: usize) {
+        debug_assert!(b < MAX_K);
+        self.0[b >> 7] |= 1u128 << (b & 127);
+    }
+
+    #[inline(always)]
+    pub fn clear(&mut self, b: usize) {
+        debug_assert!(b < MAX_K);
+        self.0[b >> 7] &= !(1u128 << (b & 127));
+    }
+
+    #[inline(always)]
+    pub const fn count_ones(self) -> u32 {
+        self.0[0].count_ones() + self.0[1].count_ones()
+    }
+
+    #[inline(always)]
+    pub const fn and_not(self, other: Self) -> Self {
+        Self([self.0[0] & !other.0[0], self.0[1] & !other.0[1]])
+    }
+
+    /// Extract four native 64-bit words for single-instruction `tzcnt`/`blsr` iteration.
+    #[inline(always)]
+    pub const fn words64(self) -> [u64; 4] {
+        [
+            self.0[0] as u64,
+            (self.0[0] >> 64) as u64,
+            self.0[1] as u64,
+            (self.0[1] >> 64) as u64,
+        ]
+    }
+
+    #[inline(always)]
+    pub const fn first_bit(self) -> Option<usize> {
+        if self.0[0] != 0 {
+            Some(self.0[0].trailing_zeros() as usize)
+        } else if self.0[1] != 0 {
+            Some(128 + self.0[1].trailing_zeros() as usize)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub const fn last_bit(self) -> Option<usize> {
+        if self.0[1] != 0 {
+            Some(255 - self.0[1].leading_zeros() as usize)
+        } else if self.0[0] != 0 {
+            Some(127 - self.0[0].leading_zeros() as usize)
+        } else {
+            None
+        }
+    }
+
+    /// Return the 0-indexed `n`-th set bit, skipping whole 64-bit words in O(1).
+    #[inline(always)]
+    pub fn nth_set_bit(self, mut n: u32) -> Option<usize> {
+        let ws = self.words64();
+        for (wi, &word) in ws.iter().enumerate() {
+            let c = word.count_ones();
+            if n < c {
+                let mut w = word;
+                while n > 0 {
+                    w &= w - 1;
+                    n -= 1;
+                }
+                return Some((wi << 6) + w.trailing_zeros() as usize);
+            }
+            n -= c;
+        }
+        None
+    }
+
+    #[inline(always)]
+    pub fn for_each_bit(self, n_words: usize, mut f: impl FnMut(usize)) {
+        let ws = self.words64();
+        let nw = n_words.min(4);
+        for wi in 0..nw {
+            let mut bits = ws[wi];
+            let base = wi << 6;
+            while bits != 0 {
+                let b = base + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                f(b);
+            }
+        }
+    }
+}
+
+impl BitAnd for AngleMask {
+    type Output = Self;
+    #[inline(always)]
+    fn bitand(self, rhs: Self) -> Self {
+        Self([self.0[0] & rhs.0[0], self.0[1] & rhs.0[1]])
+    }
+}
+
+impl BitAndAssign for AngleMask {
+    #[inline(always)]
+    fn bitand_assign(&mut self, rhs: Self) {
+        self.0[0] &= rhs.0[0];
+        self.0[1] &= rhs.0[1];
+    }
+}
+
+impl BitOr for AngleMask {
+    type Output = Self;
+    #[inline(always)]
+    fn bitor(self, rhs: Self) -> Self {
+        Self([self.0[0] | rhs.0[0], self.0[1] | rhs.0[1]])
+    }
+}
+
+impl BitOrAssign for AngleMask {
+    #[inline(always)]
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0[0] |= rhs.0[0];
+        self.0[1] |= rhs.0[1];
+    }
+}
+
+impl Not for AngleMask {
+    type Output = Self;
+    #[inline(always)]
+    fn not(self) -> Self {
+        Self([!self.0[0], !self.0[1]])
+    }
+}
 
 fn gcd_i64(mut a: i64, mut b: i64) -> i64 {
     a = a.abs();
@@ -18,10 +236,28 @@ fn gcd_i64(mut a: i64, mut b: i64) -> i64 {
     a
 }
 
-/// Build the default K = 128 rational Weierstrass grid t_k = grid[k] / Q on [0, 1],
+/// Exact floor division of `a * b / den` with `den > 0`, using `i128` fast path
+/// and exact `BigInt` fallback if `a * b` would overflow `i128`.
+#[inline]
+pub fn mul_div_euclid_i128(a: i128, b: i128, den: i128) -> i128 {
+    debug_assert!(den > 0);
+    if let Some(prod) = a.checked_mul(b) {
+        prod.div_euclid(den)
+    } else {
+        let num = BigInt::from(a) * BigInt::from(b);
+        let d = BigInt::from(den);
+        let q = &num / &d;
+        let r = &num % &d;
+        let res = if r < BigInt::from(0) { q - BigInt::from(1) } else { q };
+        res.to_i128().expect("mul_div_euclid_i128 result overflow")
+    }
+}
+
+/// Build the default rational Weierstrass grid t_k = grid[k] / Q on [0, 1],
 /// spaced nearly uniformly in angle theta = 2 * atan(t) in [0, pi/2].
+/// Supports any `4 <= k <= 256` (e.g. `K = 128, Q = 2000` or `K = 256, Q = 4000`).
 pub fn default_angle_bins(k: usize, q: i64) -> AngleBinSpec {
-    assert!(k >= 4 && k <= 128 && q >= k as i64 * 4);
+    assert!(k >= 4 && k <= MAX_K && q >= k as i64 * 4);
     let mut grid = Vec::with_capacity(k + 1);
     grid.push(0);
     for i in 1..k {
@@ -42,6 +278,8 @@ pub fn default_angle_bins(k: usize, q: i64) -> AngleBinSpec {
 #[derive(Debug, Clone)]
 pub struct GeomTable {
     pub k: usize,
+    /// Number of active 64-bit words in `AngleMask` (`(k + 63) / 64`, 2 for K<=128, 4 for K=256).
+    pub n_words: usize,
     pub q: i64,
     pub unit: i64,
     pub half_board: i64,
@@ -54,12 +292,15 @@ pub struct GeomTable {
     pub ray_x: Vec<i64>,
     pub ray_y: Vec<i64>,
     pub ray_l: Vec<i64>,
-    /// Exact integer half-width lower bound W[bin][ray] (size K x 4K), plus flat layout.
+    /// Exact integer Lemma-2 relaxation tolerance per ray: floor(3 * ray_l[j] * unit / 10_000).
+    pub tolk_ticks: Vec<i64>,
+    /// Exact integer half-width lower bound W[bin][ray] (size K x 4K), kept for compatibility.
     pub half_width: Vec<Vec<i64>>,
-    pub half_width_flat: Vec<i64>,
-    /// Exact min and max of half_width[b][j] over all b in 0..K (size 4K).
-    pub min_half_width: Vec<i64>,
-    pub max_half_width: Vec<i64>,
+    /// Compact 90-degree periodic flat table W_quad[bin * K + (ray % K)] (size K * K: 4x smaller!).
+    pub half_width_quad_flat: Vec<i64>,
+    /// Exact min and max of half_width[b][j] over all b in 0..K (90-deg periodic, size K).
+    pub min_half_width_quad: Vec<i64>,
+    pub max_half_width_quad: Vec<i64>,
     /// Exact board wall offset per bin: min_{theta in B_b} floor((U/2)*(cos+sin)).
     pub wall_off: Vec<i64>,
     /// Exact own-mark C2 reach upper bound per bin: ceil(R * max_{theta in B_b} (cos+sin)).
@@ -81,23 +322,24 @@ pub struct GeomTable {
     /// Exact positive-cone sector-envelope tables for zero-loss hierarchical ray filtering.
     pub anchor_stride: usize,
     pub n_anchors: usize,
+    pub anchors_per_quad: usize,
     pub anchor_ray: Vec<usize>,
     pub anchor_rx: Vec<i64>,
     pub anchor_ry: Vec<i64>,
     pub anchor_rl: Vec<i64>,
     /// Per-sector interior-ray lower bounds W_sec_a[b][m], W_sec_b[b][m] (size K x M).
-    /// Satisfy A_j * W_sec_a[b][m] + B_j * W_sec_b[b][m] <= D_j * W[b][j] for all j in m*S+1..m*S+S.
     pub w_sec_a: Vec<Vec<i64>>,
     pub w_sec_b: Vec<Vec<i64>>,
     pub min_w_sec_a: Vec<i64>,
     pub min_w_sec_b: Vec<i64>,
-    /// Unified zero-slope-loss per-anchor half-width table W_env[b][a] (size K x M), plus flat layout.
+    /// Unified zero-slope-loss per-anchor half-width table W_env[b][a] (size K x M).
     pub w_env: Vec<Vec<i64>>,
-    pub w_env_flat: Vec<i64>,
+    /// Compact 90-degree periodic flat table W_env_quad[b * (M/4) + (a % (M/4))] (64 KB for K=256!).
+    pub w_env_quad_flat: Vec<i64>,
     pub min_w_env: Vec<i64>,
     pub max_w_env: Vec<i64>,
     /// For each sector m, bitmask of the `anchor_stride` bins b1 whose incident rays fall strictly inside sector m.
-    pub sector_bin_mask: Vec<u128>,
+    pub sector_bin_mask: Vec<AngleMask>,
     /// For each ray j in sector m, minimal non-negative slack such that for all b1 NOT in sector_bin_mask[m]:
     /// A_j * W[b1][ja] + B_j * W[b1][jb] - sector_out_slack[j] <= D_j * W[b1][j].
     pub sector_out_slack: Vec<i128>,
@@ -112,15 +354,16 @@ pub struct GeomTable {
     pub cone_num_b: Vec<i128>,
     pub cone_den_b: Vec<i128>,
 
-    /// Chunked angular bins for chunk-pruned exact s_all[j].
+    /// Chunked angular bins for chunk-pruned exact s_all[j] (90-deg periodic [chunk][j % k]).
     pub n_chunks: usize,
-    pub chunk_masks: Vec<u128>,
-    pub chunk_min_w: Vec<Vec<i64>>, // [chunk][ray]
+    pub chunk_masks: Vec<AngleMask>,
+    pub chunk_min_w_quad: Vec<Vec<i64>>, // [chunk][j % k]
 
-    /// Coarse all-sector positive-cone tables (stride 16 -> 32 anchors for K=128)
+    /// Coarse all-sector positive-cone tables (32 anchors -> 8 per quadrant)
     /// for ultra-fast sound Phase A convergence before exact Phase B polish.
     pub coarse_stride: usize,
     pub n_coarse: usize,
+    pub coarse_per_quad: usize,
     pub coarse_rx: Vec<i64>,
     pub coarse_ry: Vec<i64>,
     pub coarse_rl: Vec<i64>,
@@ -132,7 +375,8 @@ pub struct GeomTable {
     pub c_cone_den_a: Vec<i128>,
     pub c_cone_num_b: Vec<i128>,
     pub c_cone_den_b: Vec<i128>,
-    pub w_coarse_flat: Vec<i64>, // [b * n_coarse + m]
+    /// Compact 90-degree periodic flat table W_coarse_quad[b * (n_coarse/4) + (m % (n_coarse/4))] (16 KB!).
+    pub w_coarse_quad_flat: Vec<i64>,
     pub min_w_coarse: Vec<i64>,
     pub max_w_coarse: Vec<i64>,
 }
@@ -144,11 +388,24 @@ impl GeomTable {
         half_board: i64,
         own_radius: i64,
     ) -> Result<Self, String> {
+        Self::build_with_anchor_stride(spec, unit, half_board, own_radius, None)
+    }
+
+    /// Build geometry tables with an optional explicit `anchor_stride_override` (useful for benchmarking
+    /// stride 4 vs stride 8 at K = 256).
+    pub fn build_with_anchor_stride(
+        spec: &AngleBinSpec,
+        unit: i64,
+        half_board: i64,
+        own_radius: i64,
+        anchor_stride_override: Option<usize>,
+    ) -> Result<Self, String> {
         let k = spec.k;
         let q = spec.q;
-        if k < 4 || k > 128 {
-            return Err(format!("angle bin count K={k} must be in 4..=128"));
+        if k < 4 || k > MAX_K {
+            return Err(format!("angle bin count K={k} must be in 4..={MAX_K}"));
         }
+        let n_words = (k + 63) >> 6;
         if spec.grid.len() != k + 1 {
             return Err(format!(
                 "angle grid length {} != K+1 ({})",
@@ -214,9 +471,14 @@ impl GeomTable {
             ray_y[i + 3 * k] = -c;
             ray_l[i + 3 * k] = l;
         }
+        let tolk_ticks: Vec<i64> = ray_l
+            .iter()
+            .map(|&l| ((3i128 * (l as i128) * (unit as i128)) / 10_000) as i64)
+            .collect();
 
-        // Exact half-width table W[b][j].
-        let mut half_width = vec![vec![0i64; n_rays]; k];
+        // Exact half-width table W[b][j] exploiting 90-degree square rotational symmetry:
+        // compute only j in 0..K, then tile identically to all 4 quadrants.
+        let mut half_width_quad_flat = vec![0i64; k * k];
         let big_u = BigInt::from(unit);
         let big_q = BigInt::from(q);
         for b in 0..k {
@@ -228,15 +490,15 @@ impl GeomTable {
             let denom = BigInt::from(4) * (&a_b * &a_b + &d_b * &d_b);
 
             let b_next_mod = (b + 1) % k;
-            for j in 0..n_rays {
-                let j_mod = j % k;
-                if j_mod == b || j_mod == b_next_mod {
+            let row_off = b * k;
+            for j in 0..k {
+                if j == b || j == b_next_mod {
                     // Incident ray: exact floor(0.5 * U * l_j * cos(dtheta_b / 2))
                     // = isqrt(floor((U * l_j * d_b)^2 / (4 * (a_b^2 + d_b^2))))
                     let num_base = &big_u * BigInt::from(ray_l[j]) * &d_b;
                     let radicand = (&num_base * &num_base) / &denom;
                     let w = radicand.sqrt().to_i64().expect("half_width overflow");
-                    half_width[b][j] = w;
+                    half_width_quad_flat[row_off + j] = w;
                 } else {
                     // Non-incident ray: concave 2-endpoint exact minimum
                     let rx = ray_x[j] as i128;
@@ -253,26 +515,35 @@ impl GeomTable {
                             best = val;
                         }
                     }
-                    half_width[b][j] = best as i64;
+                    half_width_quad_flat[row_off + j] = best as i64;
                 }
             }
         }
 
-        let mut min_half_width = vec![i64::MAX; n_rays];
-        let mut max_half_width = vec![0i64; n_rays];
+        let mut half_width = vec![vec![0i64; n_rays]; k];
         for b in 0..k {
-            for j in 0..n_rays {
-                let w = half_width[b][j];
-                if w < min_half_width[j] {
-                    min_half_width[j] = w;
+            let quad = &half_width_quad_flat[b * k..(b + 1) * k];
+            for quad_idx in 0..4 {
+                half_width[b][quad_idx * k..(quad_idx + 1) * k].copy_from_slice(quad);
+            }
+        }
+
+        let mut min_half_width_quad = vec![i64::MAX; k];
+        let mut max_half_width_quad = vec![0i64; k];
+        for b in 0..k {
+            let quad = &half_width_quad_flat[b * k..(b + 1) * k];
+            for j in 0..k {
+                let w = quad[j];
+                if w < min_half_width_quad[j] {
+                    min_half_width_quad[j] = w;
                 }
-                if w > max_half_width[j] {
-                    max_half_width[j] = w;
+                if w > max_half_width_quad[j] {
+                    max_half_width_quad[j] = w;
                 }
             }
         }
 
-        // Exact wall_off, own_reach, chord_plateau, cs_num/cs_den per bin.
+        // Exact wall_off, own_reach, chord_plateau, and shift-24 chord coefficients per bin.
         let mut wall_off = vec![0i64; k];
         let mut own_reach = vec![0i64; k];
         let mut chord_plateau = vec![0i64; k];
@@ -283,13 +554,11 @@ impl GeomTable {
         let mut contains_pi4 = vec![false; k];
 
         let two_q2 = 2 * (q as i128) * (q as i128);
-        // Exact ceil(own_radius * sqrt(2)) = isqrt(2*R^2 - 1) + 1
         let r_sqrt2_ceil = {
             let two_r2 = BigInt::from(2) * BigInt::from(own_radius) * BigInt::from(own_radius);
             let s = (&two_r2 - BigInt::from(1)).sqrt() + BigInt::from(1);
             s.to_i64().unwrap()
         };
-        // Exact floor(U * sqrt(2)) = isqrt(2 * U^2)
         let u_sqrt2_floor = {
             let two_u2 = BigInt::from(2) * BigInt::from(unit) * BigInt::from(unit);
             two_u2.sqrt().to_i64().unwrap()
@@ -314,6 +583,10 @@ impl GeomTable {
                 let cs = &bc * &bs;
                 let b_num = &bl * &bl * &shift_scale + &cs - BigInt::from(1);
                 let b_val = (&b_num / &cs).to_i64().expect("chord_b overflow");
+                // Verify b_val * end_xout[ep] never overflows i64 in chord_at_endpoint.
+                b_val
+                    .checked_mul(end_xout[ep])
+                    .expect("chord_b * end_xout overflow");
                 end_chord_a[ep] = a_val;
                 end_chord_b[ep] = b_val;
             }
@@ -348,9 +621,14 @@ impl GeomTable {
             }
         }
 
-        // Keep anchor spacing at ~2.81 deg (128 anchors, 0.03% = 0.00015 U cone loss):
-        // K=128 -> stride 4, K=64 -> stride 2, K<=32 -> stride 1 (exact raw rays!).
-        let anchor_stride = if k >= 128 && k % 4 == 0 {
+        // Keep anchor spacing at ~2.81 deg (128 anchors = 32 per quadrant, 0.03% cone loss):
+        // K=256 -> stride 8 (128 anchors), K=128 -> stride 4 (128 anchors), K=64 -> stride 2, K<=32 -> 1.
+        let anchor_stride = if let Some(ov) = anchor_stride_override {
+            assert!(ov >= 1 && k % ov == 0 && (n_rays / ov) <= MAX_ANCHORS);
+            ov
+        } else if k >= 256 && k % 8 == 0 {
+            8
+        } else if k >= 128 && k % 4 == 0 {
             4
         } else if k >= 64 && k % 2 == 0 {
             2
@@ -358,6 +636,8 @@ impl GeomTable {
             1
         };
         let n_anchors = n_rays / anchor_stride;
+        let anchors_per_quad = k / anchor_stride;
+        assert!(n_anchors <= MAX_ANCHORS);
         let mut anchor_ray = Vec::with_capacity(n_anchors);
         let mut anchor_rx = Vec::with_capacity(n_anchors);
         let mut anchor_ry = Vec::with_capacity(n_anchors);
@@ -438,8 +718,7 @@ impl GeomTable {
                 cone_den_b[j] = den / gb;
             }
 
-            // Zero-slope-loss per-sector W bounds: start at exact endpoints (W[b][ja], W[b][jb])
-            // and subtract ONLY the exact minimal positive deficit over off in 1..anchor_stride!
+            // Zero-slope-loss per-sector W bounds.
             for b in 0..k {
                 let wa0 = half_width[b][ja] as i128;
                 let wb0 = half_width[b][jb] as i128;
@@ -460,8 +739,7 @@ impl GeomTable {
             }
         }
 
-        // Soundness self-check: verify A_j * w_sec_a[b][m] + B_j * w_sec_b[b][m] <= D_j * W[b][j]
-        // for every bin b and every interior ray j in sector m.
+        // Soundness self-check: verify A_j * w_sec_a[b][m] + B_j * w_sec_b[b][m] <= D_j * W[b][j].
         for m in 0..n_anchors {
             let ja = anchor_ray[m];
             for off in 1..anchor_stride {
@@ -479,7 +757,6 @@ impl GeomTable {
         }
 
         // Build w_env using ONLY non-incident sectors of bin b (zero V-corner loss: <= 1 tick!).
-        // The 4 incident sectors of bin b (m = b/S + q*(K/S)) are checked with exact raw rays.
         let mut min_w_sec_a = vec![i64::MAX; n_anchors];
         let mut min_w_sec_b = vec![i64::MAX; n_anchors];
         let mut w_env = vec![vec![0i64; n_anchors]; k];
@@ -515,6 +792,19 @@ impl GeomTable {
             }
         }
 
+        // Verify exact 90-degree periodicity of w_env and build compact K x anchors_per_quad table.
+        let mut w_env_quad_flat = Vec::with_capacity(k * anchors_per_quad);
+        for b in 0..k {
+            for m in 0..n_anchors {
+                assert_eq!(
+                    w_env[b][m],
+                    w_env[b][m % anchors_per_quad],
+                    "w_env 90-deg periodicity failed at b={b}, m={m}"
+                );
+            }
+            w_env_quad_flat.extend_from_slice(&w_env[b][..anchors_per_quad]);
+        }
+
         // Soundness self-check for w_env on ALL non-incident sectors!
         if anchor_stride > 1 {
             for b in 0..k {
@@ -537,16 +827,16 @@ impl GeomTable {
         }
 
         // Exact sector_bin_mask[m] and verified sector_out_slack[j] for O(S) sound s_all[j]!
-        let mut sector_bin_mask = vec![0u128; n_anchors];
+        let mut sector_bin_mask = vec![AngleMask::EMPTY; n_anchors];
         let mut sector_out_slack = vec![0i128; n_rays];
         for m in 0..n_anchors {
             let m_next = (m + 1) % n_anchors;
             let ja = anchor_ray[m];
             let jb = anchor_ray[m_next];
             let a0 = ja % k;
-            let mut smask = 0u128;
+            let mut smask = AngleMask::EMPTY;
             for off in 0..anchor_stride {
-                smask |= 1u128 << ((a0 + off) % k);
+                smask.set((a0 + off) % k);
             }
             sector_bin_mask[m] = smask;
 
@@ -554,7 +844,7 @@ impl GeomTable {
                 let j = ja + off;
                 let mut max_exc = 0i128;
                 for b1 in 0..k {
-                    if (smask & (1u128 << b1)) != 0 {
+                    if smask.contains(b1) {
                         continue;
                     }
                     let lhs = cone_a[j] * (half_width[b1][ja] as i128)
@@ -568,10 +858,8 @@ impl GeomTable {
                     }
                 }
                 sector_out_slack[j] = max_exc;
-                // Soundness self-check: for every b1 outside sector_bin_mask[m],
-                // A_j * W[b1][ja] + B_j * W[b1][jb] - sector_out_slack[j] <= D_j * W[b1][j].
                 for b1 in 0..k {
-                    if (smask & (1u128 << b1)) != 0 {
+                    if smask.contains(b1) {
                         continue;
                     }
                     let lhs = cone_a[j] * (half_width[b1][ja] as i128)
@@ -583,8 +871,10 @@ impl GeomTable {
             }
         }
 
-        // Chunked angular bins for O(N_CHUNKS) sound lower bound on s_all[j].
-        let n_chunks = if k >= 16 && k % 16 == 0 {
+        // Chunked angular bins for O(N_CHUNKS) sound lower bound on s_all[j] (8 bins/chunk for K=128 & K=256).
+        let n_chunks = if k >= 256 && k % 32 == 0 {
+            32
+        } else if k >= 16 && k % 16 == 0 {
             16
         } else if k >= 8 && k % 8 == 0 {
             8
@@ -593,39 +883,36 @@ impl GeomTable {
         } else {
             1
         };
+        assert!(n_chunks <= MAX_CHUNKS);
         let chunk_sz = k / n_chunks;
-        let mut chunk_masks = vec![0u128; n_chunks];
-        let mut chunk_min_w = vec![vec![i64::MAX; n_rays]; n_chunks];
+        let mut chunk_masks = vec![AngleMask::EMPTY; n_chunks];
+        let mut chunk_min_w_quad = vec![vec![i64::MAX; k]; n_chunks];
         for c in 0..n_chunks {
-            let mut cm = 0u128;
+            let mut cm = AngleMask::EMPTY;
             for b in (c * chunk_sz)..((c + 1) * chunk_sz) {
-                cm |= 1u128 << b;
-                for j in 0..n_rays {
-                    let w = half_width[b][j];
-                    if w < chunk_min_w[c][j] {
-                        chunk_min_w[c][j] = w;
+                cm.set(b);
+                let quad = &half_width_quad_flat[b * k..(b + 1) * k];
+                for j in 0..k {
+                    let w = quad[j];
+                    if w < chunk_min_w_quad[c][j] {
+                        chunk_min_w_quad[c][j] = w;
                     }
                 }
             }
             chunk_masks[c] = cm;
         }
 
-        let mut half_width_flat = Vec::with_capacity(k * n_rays);
-        for b in 0..k {
-            half_width_flat.extend_from_slice(&half_width[b]);
-        }
-        let mut w_env_flat = Vec::with_capacity(k * n_anchors);
-        for b in 0..k {
-            w_env_flat.extend_from_slice(&w_env[b]);
-        }
-
-        // Build coarse all-sector positive-cone tables (stride = 16 for K=128 -> 32 anchors!).
-        let coarse_stride = if k >= 64 && k % 16 == 0 {
+        // Coarse all-sector positive-cone tables (32 anchors -> 11.25 deg spacing for K=128 and K=256).
+        let coarse_stride = if k >= 256 && k % 32 == 0 {
+            32
+        } else if k >= 64 && k % 16 == 0 {
             16
         } else {
             anchor_stride
         };
         let n_coarse = n_rays / coarse_stride;
+        let coarse_per_quad = k / coarse_stride;
+        assert!(n_coarse <= MAX_COARSE);
         let mut coarse_rx = Vec::with_capacity(n_coarse);
         let mut coarse_ry = Vec::with_capacity(n_coarse);
         let mut coarse_rl = Vec::with_capacity(n_coarse);
@@ -729,11 +1016,15 @@ impl GeomTable {
         }
         let mut min_w_coarse = vec![i64::MAX; n_coarse];
         let mut max_w_coarse = vec![i64::MIN; n_coarse];
-        let mut w_coarse_flat = Vec::with_capacity(k * n_coarse);
+        let mut w_coarse_quad_flat = Vec::with_capacity(k * coarse_per_quad);
         for b in 0..k {
             for m in 0..n_coarse {
+                assert_eq!(
+                    w_coarse[b][m],
+                    w_coarse[b][m % coarse_per_quad],
+                    "w_coarse 90-deg periodicity failed at b={b}, m={m}"
+                );
                 let w = w_coarse[b][m];
-                w_coarse_flat.push(w);
                 if w < min_w_coarse[m] {
                     min_w_coarse[m] = w;
                 }
@@ -741,10 +1032,12 @@ impl GeomTable {
                     max_w_coarse[m] = w;
                 }
             }
+            w_coarse_quad_flat.extend_from_slice(&w_coarse[b][..coarse_per_quad]);
         }
 
         Ok(Self {
             k,
+            n_words,
             q,
             unit,
             half_board,
@@ -755,10 +1048,11 @@ impl GeomTable {
             ray_x,
             ray_y,
             ray_l,
+            tolk_ticks,
             half_width,
-            half_width_flat,
-            min_half_width,
-            max_half_width,
+            half_width_quad_flat,
+            min_half_width_quad,
+            max_half_width_quad,
             wall_off,
             own_reach,
             chord_plateau,
@@ -770,6 +1064,7 @@ impl GeomTable {
             u_sqrt2_floor,
             anchor_stride,
             n_anchors,
+            anchors_per_quad,
             anchor_ray,
             anchor_rx,
             anchor_ry,
@@ -779,7 +1074,7 @@ impl GeomTable {
             min_w_sec_a,
             min_w_sec_b,
             w_env,
-            w_env_flat,
+            w_env_quad_flat,
             min_w_env,
             max_w_env,
             sector_bin_mask,
@@ -794,9 +1089,10 @@ impl GeomTable {
             cone_den_b,
             n_chunks,
             chunk_masks,
-            chunk_min_w,
+            chunk_min_w_quad,
             coarse_stride,
             n_coarse,
+            coarse_per_quad,
             coarse_rx,
             coarse_ry,
             coarse_rl,
@@ -808,7 +1104,7 @@ impl GeomTable {
             c_cone_den_a,
             c_cone_num_b,
             c_cone_den_b,
-            w_coarse_flat,
+            w_coarse_quad_flat,
             min_w_coarse,
             max_w_coarse,
         })
@@ -821,7 +1117,6 @@ impl GeomTable {
         }
         let b_coef = self.end_chord_b[ep];
         if b_coef == 0 {
-            // Axis-aligned endpoint (c == 0 or s == 0)
             return if 2 * delta < self.unit {
                 self.unit
             } else {
@@ -837,7 +1132,6 @@ impl GeomTable {
 
     /// Exact integer lower bound on the open chord length of a unit square in bin `b`
     /// whose center is at distance `<= delta` from an axis-aligned line.
-    /// Exact by quasiconcavity of `(U*u - 2*delta) / (u^2 - 1)` in `u = cos + sin`.
     #[inline]
     pub fn chord_lb(&self, b: usize, delta: i64) -> i64 {
         let d = delta.max(0);

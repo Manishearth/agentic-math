@@ -1,10 +1,68 @@
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 
 use crate::cert::SymmetryElem;
 
 /// Standard tick scale for n = 42, L = 69/10 = 6.90.
 pub const N42_UNIT: i64 = 4_000_000;
 pub const N42_HALF_BOARD: i64 = 13_800_000; // 2 * 13_800_000 / 4_000_000 = 69 / 10 = 6.90
+
+/// Parse an exact rational (`"139/20"`) or exact decimal (`"6.955"`) side length `L`
+/// into exact integer `half_board` ticks (`2 * half_board / unit == L`).
+/// Zero floating-point rounding is used.
+pub fn parse_side_to_half_ticks(s: &str, unit: i64) -> Result<i64, String> {
+    let s = s.trim();
+    if unit <= 0 {
+        return Err(format!("unit must be > 0, got {unit}"));
+    }
+    let (num, den): (i128, i128) = if let Some((num_s, den_s)) = s.split_once('/') {
+        let num: i128 = num_s
+            .trim()
+            .parse()
+            .map_err(|_| format!("invalid numerator in side '{s}'"))?;
+        let den: i128 = den_s
+            .trim()
+            .parse()
+            .map_err(|_| format!("invalid denominator in side '{s}'"))?;
+        (num, den)
+    } else if let Some((int_s, frac_s)) = s.split_once('.') {
+        if frac_s.is_empty() || !frac_s.chars().all(|c| c.is_ascii_digit()) {
+            return Err(format!("invalid decimal side '{s}'"));
+        }
+        let ip: i128 = if int_s.is_empty() {
+            0
+        } else {
+            int_s
+                .parse()
+                .map_err(|_| format!("invalid integer part in side '{s}'"))?
+        };
+        let fp: i128 = frac_s
+            .parse()
+            .map_err(|_| format!("invalid fractional part in side '{s}'"))?;
+        let den = 10i128
+            .checked_pow(frac_s.len() as u32)
+            .ok_or_else(|| format!("too many decimal digits in side '{s}'"))?;
+        (ip * den + fp, den)
+    } else {
+        let ip: i128 = s
+            .parse()
+            .map_err(|_| format!("invalid integer side '{s}'"))?;
+        (ip, 1)
+    };
+    if num <= 0 || den <= 0 {
+        return Err(format!("side '{s}' must be strictly positive"));
+    }
+    let exact_num = num * (unit as i128);
+    let exact_den = 2 * den;
+    if exact_num % exact_den != 0 {
+        return Err(format!(
+            "side '{s}' is not an exact multiple of 2/unit (unit={unit}); choose a larger --unit"
+        ));
+    }
+    let half = exact_num / exact_den;
+    i64::try_from(half).map_err(|_| format!("half_board overflow for side '{s}'"))
+}
 
 /// Build the 45-mark V4-symmetric 7-row (6-7-6-7-6-7-6) hexagonal grid for n = 42, L = 6.90.
 ///
@@ -44,6 +102,216 @@ pub fn build_n42_marks(dx: i64, dy_rows: [i64; 3]) -> Vec<[i64; 2]> {
 pub fn default_n42_marks() -> Vec<[i64; 2]> {
     // dx = 3_936_000 (0.984 U), dy = 3_413_333 (~0.8533 U, 3*dy = 10_240_000)
     build_n42_marks(3_936_000, [3_413_333, 6_826_667, 10_240_000])
+}
+
+/// Generalized centered staggered hexagonal mark builder (exact vertical symmetry when palindromic).
+pub fn build_staggered_marks(
+    half: i64,
+    row_counts: &[usize],
+    outer_y_margin: i64,
+    dx_by_count: &[(usize, i64, i64)], // (count, dx, outer_pull_in)
+) -> Vec<[i64; 2]> {
+    let nrows = row_counts.len();
+    assert!(nrows >= 2);
+    let y_bot = -half + outer_y_margin;
+    let y_top = half - outer_y_margin;
+    let mut marks = Vec::new();
+    for (r, &cnt) in row_counts.iter().enumerate() {
+        let y = if nrows % 2 == 1 && r == nrows / 2 {
+            0
+        } else {
+            let num = (y_bot as i128) * ((nrows - 1 - r) as i128) + (y_top as i128) * (r as i128);
+            let den = (nrows - 1) as i128;
+            if r * 2 < nrows - 1 {
+                (num / den) as i64
+            } else {
+                let mir = nrows - 1 - r;
+                let mir_num =
+                    (y_bot as i128) * ((nrows - 1 - mir) as i128) + (y_top as i128) * (mir as i128);
+                -((mir_num / den) as i64)
+            }
+        };
+        let &(_, dx, outer_pull) = dx_by_count
+            .iter()
+            .find(|&&(c, _, _)| c == cnt)
+            .expect("missing dx for row count");
+        for j in 0..cnt {
+            let mut x = (((2 * j as i64) - (cnt as i64 - 1)) * dx) / 2;
+            if outer_pull != 0 {
+                if j == 0 {
+                    x += outer_pull;
+                } else if j + 1 == cnt {
+                    x -= outer_pull;
+                }
+            }
+            marks.push([x, y]);
+        }
+    }
+    marks.sort_by_key(|&[x, y]| (y, x));
+    marks
+}
+
+/// Optimized 45-mark (6-7-6-7-6-7-6) V4-symmetric staggered layout for `n = 41, 42` (`L in [6.80, 6.999]`).
+/// Matches `bnb/src/marks.rs::marks_45_for_side` for exact comparability on `L = 6.95, 6.955, 6.960+`.
+pub fn marks_45_for_side(unit: i64, half: i64) -> Vec<[i64; 2]> {
+    let l_ticks = 2 * half;
+    let margin = if l_ticks <= (692 * unit) / 100 {
+        (890 * unit) / 1000
+    } else if l_ticks <= (696 * unit) / 100 {
+        (900 * unit) / 1000
+    } else if l_ticks <= (6985 * unit) / 1000 {
+        (907 * unit) / 1000
+    } else {
+        (911 * unit) / 1000
+    };
+    let dx6 = (l_ticks / 7).min(unit - 100);
+    let dx7 = dx6;
+    let outer_pull = (dx7 / 20).min(half - 3 * dx7 - (51 * unit) / 100).max(0);
+    build_staggered_marks(
+        half,
+        &[6, 7, 6, 7, 6, 7, 6],
+        margin,
+        &[(6, dx6, 0), (7, dx7, outer_pull)],
+    )
+}
+
+/// Optimized 42-mark (7 staggered rows of 6, 180-deg rotational symmetry) layout for `n = 37, 39` (`L <= 6.68`).
+pub fn marks_42_for_side(_unit: i64, half: i64) -> Vec<[i64; 2]> {
+    let l_ticks = 2 * half;
+    let margin = ((l_ticks as i128 * 135) / 1000) as i64; // ~0.884 at L=6.55, ~0.900 at L=6.67 (< 0.9142)
+    let y_bot = -half + margin;
+    let y_top = half - margin;
+    let dx = ((l_ticks as i128 * 149) / 1000) as i64; // ~0.976 at L=6.55, ~0.994 at L=6.67 (< 1.0)
+    let shift = ((l_ticks as i128 * 25) / 1000) as i64; // stagger 2*shift ~ 0.33
+    let mut marks = Vec::with_capacity(42);
+    for r in 0..7usize {
+        let y = if r == 3 {
+            0
+        } else {
+            ((y_bot as i128 * (6 - r) as i128 + y_top as i128 * r as i128) / 6) as i64
+        };
+        let row_shift = if r % 2 == 0 { -shift } else { shift };
+        for j in 0..6usize {
+            let x = (((2 * j as i64) - 5) * dx) / 2 + row_shift;
+            marks.push([x, y]);
+        }
+    }
+    marks.sort_by_key(|&[x, y]| (y, x));
+    marks
+}
+
+/// Optimized 33-mark (5-6-5-6-5-6) staggered layout for `n = 28, 29, 30` (`L < 6.0`).
+/// Matches `bnb/src/marks.rs::marks_33_for_side`.
+pub fn marks_33_for_side(unit: i64, half: i64) -> Vec<[i64; 2]> {
+    let _ = unit;
+    let l_ticks = 2 * half;
+    let margin = (l_ticks * 7) / 48; // 0.875 at L = 6
+    let dx5 = l_ticks / 6;
+    let dx6 = dx5;
+    let mut marks = Vec::with_capacity(33);
+    let y_bot = -half + margin;
+    let y_top = half - margin;
+    let row_counts = [5usize, 6, 5, 6, 5, 6];
+    for (r, &cnt) in row_counts.iter().enumerate() {
+        let y = (y_bot as i128 * (5 - r) as i128 + y_top as i128 * r as i128) / 5;
+        let dx = if cnt == 5 { dx5 } else { dx6 };
+        for j in 0..cnt {
+            let x = (((2 * j as i64) - (cnt as i64 - 1)) * dx) / 2;
+            marks.push([x, y as i64]);
+        }
+    }
+    marks.sort_by_key(|&[x, y]| (y, x));
+    marks
+}
+
+/// Optimized 30-mark (6 staggered rows of 5, 180-deg rotational symmetry) layout for `n = 26` (`L <= 5.62`).
+/// Matches `bnb/src/marks.rs::marks_30_for_side`.
+pub fn marks_30_for_side(unit: i64, half: i64) -> Vec<[i64; 2]> {
+    let _ = unit;
+    let l_ticks = 2 * half;
+    let margin = ((l_ticks as i128 * 161) / 1000) as i64;
+    let y_bot = -half + margin;
+    let y_top = half - margin;
+    let dx = ((l_ticks as i128 * 177) / 1000) as i64;
+    let shift = ((l_ticks as i128 * 31) / 1000) as i64;
+    let mut marks = Vec::with_capacity(30);
+    for r in 0..6usize {
+        let y = (y_bot as i128 * (5 - r) as i128 + y_top as i128 * r as i128) / 5;
+        let row_shift = if r % 2 == 0 { -shift } else { shift };
+        for j in 0..5usize {
+            let x = (((2 * j as i64) - 4) * dx) / 2 + row_shift;
+            marks.push([x, y as i64]);
+        }
+    }
+    marks.sort_by_key(|&[x, y]| (y, x));
+    marks
+}
+
+/// Select the built-in mark layout for supported `n` (`26, 28, 29, 30, 37, 39, 41, 42`).
+pub fn default_marks_for_n(n: usize, unit: i64, half: i64) -> Result<Vec<[i64; 2]>, String> {
+    match n {
+        41 | 42 => Ok(marks_45_for_side(unit, half)),
+        37 | 39 => {
+            // Use 42-mark layout when L <= 6.68, else 45-mark layout (e.g., n=39 at L ~ 6.75).
+            if 2 * half <= (668 * unit) / 100 {
+                Ok(marks_42_for_side(unit, half))
+            } else {
+                Ok(marks_45_for_side(unit, half))
+            }
+        }
+        28 | 29 | 30 => Ok(marks_33_for_side(unit, half)),
+        26 => Ok(marks_30_for_side(unit, half)),
+        _ => Err(format!(
+            "no built-in mark template for n={n}; provide --marks-file"
+        )),
+    }
+}
+
+/// Load a custom mark set from a whitespace-separated text file (`x y` per line, `#` comments).
+/// Integer values are interpreted as exact ticks; decimals/rationals are scaled by `unit`.
+pub fn load_marks_file(path: &Path, unit: i64) -> Result<Vec<[i64; 2]>, String> {
+    let txt = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read marks file {}: {e}", path.display()))?;
+    let parse_coord = |tok: &str| -> Result<i64, String> {
+        if let Ok(v) = tok.parse::<i64>() {
+            return Ok(v);
+        }
+        if let Some((ns, ds)) = tok.split_once('/') {
+            let n: i128 = ns
+                .trim()
+                .parse()
+                .map_err(|_| format!("bad rational coord '{tok}'"))?;
+            let d: i128 = ds
+                .trim()
+                .parse()
+                .map_err(|_| format!("bad rational coord '{tok}'"))?;
+            if d <= 0 {
+                return Err(format!("non-positive denominator in '{tok}'"));
+            }
+            return Ok(((n * unit as i128) / d) as i64);
+        }
+        let f: f64 = tok
+            .parse()
+            .map_err(|_| format!("invalid mark coordinate '{tok}'"))?;
+        Ok((f * unit as f64).round() as i64)
+    };
+    let mut marks = Vec::new();
+    for line in txt.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 2 {
+            return Err(format!("malformed mark line '{line}'"));
+        }
+        marks.push([parse_coord(parts[0])?, parse_coord(parts[1])?]);
+    }
+    if marks.is_empty() {
+        return Err(format!("marks file {} is empty", path.display()));
+    }
+    marks.sort_by_key(|&[x, y]| (y, x));
+    Ok(marks)
 }
 
 /// Apply one of the 8 elements of D4 to a 2D integer coordinate.
@@ -134,7 +402,7 @@ pub fn canonical_mask(mask: u64, syms: &[SymmetryElem]) -> u64 {
     best
 }
 
-/// Generate all k-subsets of `0..num_marks` in lexicographic order as sorted Vecs and u64 bitmasks.
+/// Generate all k-subsets of `0..num_marks` in lexicographic order as u64 bitmasks.
 pub fn all_k_subsets(num_marks: usize, k: usize) -> Vec<u64> {
     assert!(num_marks <= 64);
     let mut out = Vec::new();
