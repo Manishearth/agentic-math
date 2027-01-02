@@ -496,6 +496,16 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_w37_g9_5260_pi3_refuted
 #print axioms Graphs.Conway99.conway99_w37_e15_j9_partB_refuted
 #print axioms Graphs.Conway99.conway99_unique_negative_phase
+#print axioms Graphs.Conway99.p2_other_touching_orbit_card
+#print axioms Graphs.Conway99.p2_indexSharing_q2_zero_other_touching
+#print axioms Graphs.Conway99.p2_two_indexSharing_q2_pairs_zero_cross
+#print axioms Graphs.Conway99.p2_q2Closed_at_index_mminus_kernel
+#print axioms Graphs.Conway99.p2_rCycle_at_index_mminus_kernel
+#print axioms Graphs.Conway99.p2_twin_r2_mminus_kernel
+#print axioms Graphs.Conway99.p3Case1_h2_column_counts
+#print axioms Graphs.Conway99.p3Case1_disjoint_k2_kernel
+#print axioms Graphs.Conway99.p3Case1_h2_unique_wt4_and_partition
+#print axioms Graphs.Conway99.p3Case1_h2_jstar_kernel
 
 -- Steiner PG(3, q)
 #print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7
