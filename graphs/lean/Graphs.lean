@@ -55,6 +55,8 @@ import Graphs.Conway99.PrismPhase
 import Graphs.Conway99.P2IndexSharingZeroCross
 import Graphs.Conway99.P2RCycleMMinusKernel
 import Graphs.Conway99.Case1DisjointK2Kernel
+import Graphs.Conway99.ShiftingBinomialKm
+import Graphs.Conway99.TriangleShellPrismCut
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
 import Graphs.Steiner.PG3qClosure
