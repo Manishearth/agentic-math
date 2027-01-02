@@ -525,6 +525,13 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_tshell_z_cross_edge_coupling
 #print axioms Graphs.Conway99.conway99_tshell_z_coupled_per_triangle_dual
 #print axioms Graphs.Conway99.conway99_g8915_le_337_of_no_l23
+#print axioms Graphs.Conway99.p2_hub_five_pairs_forces_sixth
+#print axioms Graphs.Conway99.p2_empty_hubPairCount_ne_five_and_no_r5
+#print axioms Graphs.Conway99.p2_tri19_mminus_kernel
+#print axioms Graphs.Conway99.p2_twin_leaf_and_tri19_vertex_hubPairCount_le_three
+#print axioms Graphs.Conway99.p2_n1_21_zero_one_cycle
+#print axioms Graphs.Conway99.p2_prism_pair_must_cross_disjoint
+#print axioms Graphs.Conway99.p2_prism_pair_must_cross_overlap_chain_mix
 
 -- Steiner PG(3, q)
 #print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7
