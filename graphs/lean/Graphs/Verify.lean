@@ -542,6 +542,14 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.case2_t2_collision_bridge
 #print axioms Graphs.Conway99.case2_injective_t2_i1_i0_structure
 #print axioms Graphs.Conway99.case2_injective_t2_q2I_components
+#print axioms Graphs.Conway99.p2_zero_back_deg_hubPairCount_ne_four_and_le_three
+#print axioms Graphs.Conway99.p2_twin_dirDeg_bound_and_sum_le_five
+#print axioms Graphs.Conway99.p2_vminus_even_cycle_chord_bound
+#print axioms Graphs.Conway99.p2_vminus_r4_ochord_and_both_chords_vplus_kernel
+#print axioms Graphs.Conway99.p2_no_t_invariant_hoffman_coclique_22
+#print axioms Graphs.Conway99.p2_universal_k22_ban
+#print axioms Graphs.Conway99.p2_kg_same4_matching_and_kernel
+#print axioms Graphs.Conway99.p2_q2_pairs_mminus_schur_identity
 
 -- Steiner PG(3, q)
 #print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7
