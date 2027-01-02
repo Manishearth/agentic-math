@@ -62,6 +62,9 @@ import Graphs.Conway99.TriangleShellZCoupled
 import Graphs.Conway99.P2EmptyTheorems
 import Graphs.Conway99.Lambda44TriangleLattice
 import Graphs.Conway99.P3Case2InjectiveT2
+import Graphs.Conway99.P2EmptyThmsAB
+import Graphs.Conway99.P2VMinusEvenCycle
+import Graphs.Conway99.P2KGPairMMinus
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
 import Graphs.Steiner.PG3qClosure
