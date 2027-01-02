@@ -537,6 +537,11 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_triGram_incidence_frame_and_duality
 #print axioms Graphs.Conway99.conway99_tri_disjoint_cross_edge_profile
 #print axioms Graphs.Conway99.conway99_lambda44_mod_p_identities_and_ranks
+#print axioms Graphs.Conway99.case2_v0_sos_and_subset_psd_lift
+#print axioms Graphs.Conway99.case2_gen16_mminus_mplus_psd_and_kernel_lift
+#print axioms Graphs.Conway99.case2_t2_collision_bridge
+#print axioms Graphs.Conway99.case2_injective_t2_i1_i0_structure
+#print axioms Graphs.Conway99.case2_injective_t2_q2I_components
 
 -- Steiner PG(3, q)
 #print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7
