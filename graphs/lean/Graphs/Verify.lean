@@ -532,6 +532,11 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.p2_n1_21_zero_one_cycle
 #print axioms Graphs.Conway99.p2_prism_pair_must_cross_disjoint
 #print axioms Graphs.Conway99.p2_prism_pair_must_cross_overlap_chain_mix
+#print axioms Graphs.Conway99.conway99_vertexGram_properties
+#print axioms Graphs.Conway99.conway99_triGram_entries_and_prism_iff
+#print axioms Graphs.Conway99.conway99_triGram_incidence_frame_and_duality
+#print axioms Graphs.Conway99.conway99_tri_disjoint_cross_edge_profile
+#print axioms Graphs.Conway99.conway99_lambda44_mod_p_identities_and_ranks
 
 -- Steiner PG(3, q)
 #print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7
