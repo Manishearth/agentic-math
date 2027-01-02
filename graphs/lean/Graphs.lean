@@ -65,6 +65,9 @@ import Graphs.Conway99.P3Case2InjectiveT2
 import Graphs.Conway99.P2EmptyThmsAB
 import Graphs.Conway99.P2VMinusEvenCycle
 import Graphs.Conway99.P2KGPairMMinus
+import Graphs.Conway99.P2KGExtraCuts
+import Graphs.Conway99.BurerMonteiroOB44
+import Graphs.Conway99.Q3FaceAndF7LowerBound
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
 import Graphs.Steiner.PG3qClosure
