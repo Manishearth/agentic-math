@@ -46,6 +46,11 @@ import Graphs.Conway99.CoreProfileEngine
 import Graphs.Conway99.SubsetEdgeBounds
 import Graphs.Conway99.W36H8Refutations
 import Graphs.Conway99.W36J9Refutations
+import Graphs.Conway99.W37K10Direct
+import Graphs.Conway99.W37E19K10Rigidity
+import Graphs.Conway99.W37E14J9Refutations
+import Graphs.Conway99.W37E15J9RefutationsA
+import Graphs.Conway99.W37E15J9RefutationsB
 import Graphs.Conway99.PrismPhase
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency

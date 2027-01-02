@@ -255,58 +255,74 @@ def CoreProfileCert.qConst (c : CoreProfileCert) : ℤ :=
         sumRange c.m fun u => if (c.sMasks.getD a 0).testBit u then c.vH.getD u 0 else 0
   27 * sDiag + sSum * sSum - 9 * (sAHH + 2 * sAHC)
 
-/-- Pure-`ℤ` weighted right-hand side `RHS_eq = y_deg · b_deg + y_cn · b_cn`. -/
+/-- Fast masked dot product returning `0` immediately when `xs` is empty. -/
+def CoreProfileCert.dotMask (m mask : ℕ) (xs : List ℤ) : ℤ :=
+  match xs with
+  | [] => 0
+  | _ :: _ => sumRange m fun u => if mask.testBit u then xs.getD u 0 else 0
+
+/-- Pure-`ℤ` weighted right-hand side `RHS_eq = y_deg · b_deg + y_cn · b_cn`
+(short-circuiting zero multipliers so sparse LP certificates avoid `popcountM`/`nbhdInterCardM`). -/
 def CoreProfileCert.rhsEq (c : CoreProfileCert) : ℤ :=
   let r := c.sMasks.length
   sumRange r fun a =>
     let Sa := c.sMasks.getD a 0
     let na : ℤ := (c.nAct.getD a 0 : ℤ)
-    c.yDeg.getD a 0 * (na * (14 - (popcountM c.m Sa : ℤ))) +
-    sumRange c.m fun u =>
-      ((c.yCn.getD a []).getD u 0) *
-        (na * ((if Sa.testBit u then (1 : ℤ) else 2) - (nbhdInterCardM c.m c.adjMask u Sa : ℤ)))
+    let ydA := c.yDeg.getD a 0
+    let tDeg : ℤ := if ydA == 0 then 0 else ydA * (na * (14 - (popcountM c.m Sa : ℤ)))
+    let ycA := c.yCn.getD a []
+    let tCn : ℤ :=
+      match ycA with
+      | [] => 0
+      | _ :: _ =>
+        sumRange c.m fun u =>
+          let yv := ycA.getD u 0
+          if yv == 0 then 0
+          else yv * (na * ((if Sa.testBit u then (1 : ℤ) else 2) - (nbhdInterCardM c.m c.adjMask u Sa : ℤ)))
+    tDeg + tCn
 
-/-- Pure-`ℤ` dual upper bound `∑_{a ≤ b, ¬forb} max(coeff_eq - 9 yRay c_ray, 0) * ub(a, b)`. -/
+/-- Pure-`ℤ` dual upper bound `∑_{a ≤ b, ¬forb} max(coeff_eq - 9 yRay c_ray, 0) * ub(a, b)`
+(checking `0 < coeff` BEFORE `isForbPair`/`pairUb` and skipping `yRay = 0` spectral terms). -/
 def CoreProfileCert.lhsUb (c : CoreProfileCert) : ℤ :=
   let r := c.sMasks.length
+  let rayOn := c.yRay != 0
+  let yRayZ : ℤ := (c.yRay : ℤ)
   sumRange r fun a =>
     let Sa := c.sMasks.getD a 0
     let na := c.nAct.getD a 0
     let ydA := c.yDeg.getD a 0
     let ycA := c.yCn.getD a []
-    let vA := c.vC.getD a 0
+    let vA := if rayOn then c.vC.getD a 0 else 0
     sumRange r fun b =>
       if a ≤ b then
         let Sb := c.sMasks.getD b 0
-        let nb := c.nAct.getD b 0
-        if CoreProfileCert.isForbPair c.m c.adjMask a b Sa Sb na then 0
-        else
-          let coeff : ℤ :=
-            if a == b then
-              (ydA + sumRange c.m fun u => if Sa.testBit u then ycA.getD u 0 else 0) -
-              9 * (c.yRay : ℤ) * (vA * vA)
-            else
-              let ydB := c.yDeg.getD b 0
-              let ycB := c.yCn.getD b []
-              let vB := c.vC.getD b 0
-              (ydA + ydB +
-                (sumRange c.m fun u => if Sb.testBit u then ycA.getD u 0 else 0) +
-                (sumRange c.m fun u => if Sa.testBit u then ycB.getD u 0 else 0)) -
-              9 * (c.yRay : ℤ) * (2 * (vA * vB))
-          if 0 < coeff then
-            coeff * (CoreProfileCert.pairUb a b Sa Sb na nb c.m : ℤ)
-          else 0
+        let coeff : ℤ :=
+          if a == b then
+            let cEq := ydA + CoreProfileCert.dotMask c.m Sa ycA
+            if rayOn then cEq - 9 * yRayZ * (vA * vA) else cEq
+          else
+            let ydB := c.yDeg.getD b 0
+            let ycB := c.yCn.getD b []
+            let cEq := ydA + ydB +
+              CoreProfileCert.dotMask c.m Sb ycA +
+              CoreProfileCert.dotMask c.m Sa ycB
+            if rayOn then cEq - 9 * yRayZ * (2 * (vA * c.vC.getD b 0)) else cEq
+        if 0 < coeff then
+          if CoreProfileCert.isForbPair c.m c.adjMask a b Sa Sb na then 0
+          else coeff * (CoreProfileCert.pairUb a b Sa Sb na (c.nAct.getD b 0) c.m : ℤ)
+        else 0
       else 0
 
 /-- Decidable check that `c` encodes a valid refutation certificate (sufficient for impossibility). -/
 def CoreProfileCert.checkRefute (c : CoreProfileCert) : Bool :=
   let r := c.sMasks.length
+  let rhsTot : ℤ := if c.yRay == 0 then c.rhsEq else c.rhsEq - (c.yRay : ℤ) * c.qConst
   (c.m ≤ 99) &&
   (c.nAct.length == r) &&
   (allRange r fun a => c.sMasks.getD a 0 < 2 ^ c.m) &&
   (allRange r fun a => allRange r fun b => a == b || (c.sMasks.getD a 0 != c.sMasks.getD b 0)) &&
   (sumRangeNat r (fun a => c.nAct.getD a 0) == 99 - c.m) &&
-  decide (c.lhsUb < c.rhsEq - (c.yRay : ℤ) * c.qConst)
+  decide (c.lhsUb < rhsTot)
 
 /-- Decidable non-vacuity check: verifies `(c.sMasks, c.nAct)` is a genuine positive integer
 Conway-99 outer profile of `maskGraph c.m c.adjMask` satisfying every Conway-local extension rule
@@ -881,10 +897,33 @@ theorem conway99_coreProfile_refute_sound (hG : IsConway99 G) (c : CoreProfileCe
       refine Finset.sum_congr rfl fun b _ => ?_
       split_ifs <;> ring
     dsimp only
-    rw [h1, hdeg_eq a, sumRange_eq_fin_sum]
+    rw [h1, hdeg_eq a]
     congr 1
-    refine Finset.sum_congr rfl fun u _ => ?_
-    rw [hcn_eq a u]
+    · by_cases hy0 : (yDegF a == 0) = true
+      · rw [ite_eq_left hy0, beq_iff_eq.mp hy0, zero_mul]
+      · rw [ite_eq_right hy0]
+    · have hmatch : ∀ (xs : List ℤ),
+          (∑ u : Fin c.m, xs.getD u.val 0 *
+              ∑ b : Fin r, if (S b).testBit u.val = true then E a b else 0) =
+          match xs with
+          | [] => 0
+          | _ :: _ =>
+            sumRange c.m fun u =>
+              if (xs.getD u 0 == 0) = true then 0
+              else xs.getD u 0 * ((n a : ℤ) *
+                ((if (S a).testBit u = true then (1 : ℤ) else 2) -
+                  (nbhdInterCardM c.m c.adjMask u (S a) : ℤ))) := by
+        intro xs
+        cases xs with
+        | nil => simp
+        | cons hd tl =>
+          rw [sumRange_eq_fin_sum]
+          refine Finset.sum_congr rfl fun u _ => ?_
+          rw [hcn_eq a u]
+          by_cases h0 : ((hd :: tl).getD u.val 0 == 0) = true
+          · rw [ite_eq_left h0, beq_iff_eq.mp h0, zero_mul]
+          · rw [ite_eq_right h0]
+      exact hmatch (c.yCn.getD a [])
   -- 7. Pure-`ℤ` `M₋` spectral quotient inequality: `9 * ∑ a, ∑ b, vC a * vC b * E a b ≤ c.qConst`
   let vHF : Fin c.m → ℤ := fun u => c.vH.getD u.val 0
   let vCF : Fin r → ℤ := fun a => c.vC.getD a.val 0
@@ -1085,6 +1124,14 @@ theorem conway99_coreProfile_refute_sound (hG : IsConway99 G) (c : CoreProfileCe
     have hmul : (c.yRay : ℤ) * (9 * ∑ a : Fin r, ∑ b : Fin r, (vCF a * vCF b) * E a b) ≤
         (c.yRay : ℤ) * c.qConst := mul_le_mul_of_nonneg_left hRay_le hy_nn
     linarith
+  have hdotMask : ∀ (mask : ℕ) (xs : List ℤ),
+      CoreProfileCert.dotMask c.m mask xs =
+        ∑ u : Fin c.m, if mask.testBit u.val then xs.getD u.val 0 else 0 := by
+    intro mask xs
+    dsimp only [CoreProfileCert.dotMask]
+    cases xs with
+    | nil => simp
+    | cons _ _ => exact sumRange_eq_fin_sum c.m _
   have hUpper : ∑ a : Fin r, ∑ b : Fin r, F_tot a b * E a b ≤ c.lhsUb := by
     rw [sum_symm_upper_tri F_tot E hE_symm]
     rw [CoreProfileCert.lhsUb, sumRange_eq_fin_sum]
@@ -1093,49 +1140,66 @@ theorem conway99_coreProfile_refute_sound (hG : IsConway99 G) (c : CoreProfileCe
     refine Finset.sum_le_sum fun b _ => ?_
     by_cases hle : a.val ≤ b.val
     · rw [ite_eq_left hle, ite_eq_left hle]
-      by_cases hforb : CoreProfileCert.isForbPair c.m c.adjMask a.val b.val (S a) (S b) (n a) = true
-      · rw [ite_eq_left hforb]
-        have hE0 : E a b = 0 := by
-          dsimp only [E]
-          rw [core_forbPair_dirEdgeCount_zero hG e hforb (fun h => congrArg S (Fin.ext h)) (hC_card a)]
-          rfl
-        rw [hE0, mul_zero]
-      · rw [ite_eq_right hforb]
-        have hcoeff_eq :
-            (if a.val = b.val then F_tot a a else F_tot a b + F_tot b a) =
-            (if (a.val == b.val) then
-              (yDegF a + sumRange c.m fun u => if (S a).testBit u then (c.yCn.getD a.val []).getD u 0 else 0) -
-              9 * (c.yRay : ℤ) * (vCF a * vCF a)
-            else
-              (yDegF a + yDegF b +
-                (sumRange c.m fun u => if (S b).testBit u then (c.yCn.getD a.val []).getD u 0 else 0) +
-                (sumRange c.m fun u => if (S a).testBit u then (c.yCn.getD b.val []).getD u 0 else 0)) -
-              9 * (c.yRay : ℤ) * (2 * (vCF a * vCF b))) := by
-          simp_rw [sumRange_eq_fin_sum]
-          by_cases hab : a.val = b.val
-          · rw [ite_eq_left hab, ite_eq_left (beq_iff_eq.mpr hab)]
-          · rw [ite_eq_right hab, ite_eq_right (by simpa [beq_iff_eq] using hab)]
-            dsimp only [F_tot, F_eq, yDegF, yCnF, vCF, S]; ring
-        rw [hcoeff_eq]
-        set coeff :=
-          if (a.val == b.val) then
-            (yDegF a + sumRange c.m fun u => if (S a).testBit u then (c.yCn.getD a.val []).getD u 0 else 0) -
-            9 * (c.yRay : ℤ) * (vCF a * vCF a)
+      dsimp only
+      set coeff : ℤ :=
+        if (a.val == b.val) = true then
+          if (c.yRay != 0) = true then
+            yDegF a + CoreProfileCert.dotMask c.m (S a) (c.yCn.getD a.val []) -
+              9 * (c.yRay : ℤ) * ((if (c.yRay != 0) = true then c.vC.getD a.val 0 else 0) *
+                (if (c.yRay != 0) = true then c.vC.getD a.val 0 else 0))
+          else yDegF a + CoreProfileCert.dotMask c.m (S a) (c.yCn.getD a.val [])
+        else
+          if (c.yRay != 0) = true then
+            yDegF a + yDegF b +
+              CoreProfileCert.dotMask c.m (S b) (c.yCn.getD a.val []) +
+              CoreProfileCert.dotMask c.m (S a) (c.yCn.getD b.val []) -
+              9 * (c.yRay : ℤ) * (2 * ((if (c.yRay != 0) = true then c.vC.getD a.val 0 else 0) * c.vC.getD b.val 0))
           else
-            (yDegF a + yDegF b +
-              (sumRange c.m fun u => if (S b).testBit u then (c.yCn.getD a.val []).getD u 0 else 0) +
-              (sumRange c.m fun u => if (S a).testBit u then (c.yCn.getD b.val []).getD u 0 else 0)) -
-            9 * (c.yRay : ℤ) * (2 * (vCF a * vCF b))
-        have hE_nn : 0 ≤ E a b := Int.natCast_nonneg _
-        have hE_ub : E a b ≤ (CoreProfileCert.pairUb a.val b.val (S a) (S b) (n a) (n b) c.m : ℤ) :=
-          Int.ofNat_le.mpr (core_pairUb_le hG e (fun h => congrArg S (Fin.ext h))
-            (hs_lt a) (hC_card a) (hC_card b))
-        by_cases hpos : 0 < coeff
-        · rw [ite_eq_left hpos]
+            yDegF a + yDegF b +
+              CoreProfileCert.dotMask c.m (S b) (c.yCn.getD a.val []) +
+              CoreProfileCert.dotMask c.m (S a) (c.yCn.getD b.val [])
+      have hcoeff_eq :
+          (if a.val = b.val then F_tot a a else F_tot a b + F_tot b a) = coeff := by
+        dsimp only [coeff]
+        rw [hdotMask, hdotMask, hdotMask]
+        by_cases hray : c.yRay = 0 <;> by_cases hab : a.val = b.val
+        · have hab' : b = a := Fin.ext hab.symm; subst hab'
+          simp only [hray, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true]
+          dsimp only [F_tot, F_eq, yDegF, yCnF, vCF, S]; rw [hray]; simp
+        · simp only [hray, hab, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, beq_iff_eq]
+          dsimp only [F_tot, F_eq, yDegF, yCnF, vCF, S]; rw [hray]; simp; ring
+        · have hab' : b = a := Fin.ext hab.symm; subst hab'
+          have hr : (c.yRay != 0) = true := bne_iff_ne.mpr hray
+          simp only [hr, ↓reduceIte, beq_self_eq_true]
+          dsimp only [F_tot, F_eq, yDegF, yCnF, vCF, S]
+        · have hr : (c.yRay != 0) = true := bne_iff_ne.mpr hray
+          simp only [hr, hab, ↓reduceIte, beq_iff_eq]
+          dsimp only [F_tot, F_eq, yDegF, yCnF, vCF, S]; ring
+      rw [hcoeff_eq]
+      have hE_nn : 0 ≤ E a b := Int.natCast_nonneg _
+      by_cases hpos : 0 < coeff
+      · rw [ite_eq_left hpos]
+        by_cases hforb : CoreProfileCert.isForbPair c.m c.adjMask a.val b.val (S a) (S b) (n a) = true
+        · rw [ite_eq_left hforb]
+          have hE0 : E a b = 0 := by
+            dsimp only [E]
+            rw [core_forbPair_dirEdgeCount_zero hG e hforb (fun h => congrArg S (Fin.ext h)) (hC_card a)]
+            rfl
+          rw [hE0, mul_zero]
+        · rw [ite_eq_right hforb]
+          have hE_ub : E a b ≤ (CoreProfileCert.pairUb a.val b.val (S a) (S b) (n a) (n b) c.m : ℤ) :=
+            Int.ofNat_le.mpr (core_pairUb_le hG e (fun h => congrArg S (Fin.ext h))
+              (hs_lt a) (hC_card a) (hC_card b))
           exact mul_le_mul_of_nonneg_left hE_ub (le_of_lt hpos)
-        · rw [ite_eq_right hpos]
-          exact mul_nonpos_of_nonpos_of_nonneg (not_lt.mp hpos) hE_nn
+      · rw [ite_eq_right hpos]
+        exact mul_nonpos_of_nonpos_of_nonneg (not_lt.mp hpos) hE_nn
     · rw [ite_eq_right hle, ite_eq_right hle]
+  have hstrict' : c.lhsUb < c.rhsEq - (c.yRay : ℤ) * c.qConst := by
+    by_cases hray : c.yRay = 0
+    · simp only [hray, ↓reduceIte] at hstrict
+      rw [hray]; simpa using hstrict
+    · simp only [hray, ↓reduceIte] at hstrict
+      exact hstrict
   linarith
 
 /-- **Full Certificate Soundness (`conway99_coreProfile_cert_sound`):**

@@ -8,12 +8,12 @@ spectral refutations** of `e = 12` `8`-vertex core (`H₈`) outer profiles from 
 (`cert_w36_spectral_profile_refutations.json`), completing the `e ∈ {12, 13}` (`≤ 80` profiles)
 unconditional `H₈` spectral refutation census alongside `G860Prof3.lean` (`g8[860] pi = 3`):
 
-* `g8[868]` (mask `78742486`): `pi = 25/37, 35/37, 36/37`
-* `g8[874]` (mask `77997640`): `pi = 16/51, 25/51`
-* `g8[892]` (mask `75933728`): `pi = 11/36`
-* `g8[895]` (mask `244419648`): `pi = 10/37`
-* `g8[897]` (mask `244403288`): `pi = 10/59, 22/59`
-* `g8[903]` (mask `243963488`): `pi = 5/34`
+* `g8[868]` (mask `49656576`): `pi = 25/37, 35/37, 36/37`
+* `g8[874]` (mask `63169696`): `pi = 16/51, 25/51`
+* `g8[892]` (mask `163093152`): `pi = 11/36`
+* `g8[895]` (mask `179512992`): `pi = 10/37`
+* `g8[897]` (mask `187897504`): `pi = 10/59, 22/59`
+* `g8[903]` (mask `214222500`): `pi = 5/34`
 
 Every theorem uses **zero floating point, zero `native_decide`, zero `#L₂(3) = 0` assumption,
 and zero symmetry assumption**, and certifies **both** non-vacuity (`checkValidOuterProfile = true`)
