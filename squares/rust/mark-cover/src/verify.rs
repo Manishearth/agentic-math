@@ -4,15 +4,83 @@
 //! - Part 1: exact BigRational strip-sweep verification over [0, 1]
 //! - Part 2: exhaustive verification over ALL C(M, M-n) subsets and D4 bijections
 //! - Part 3: independent exact-integer replay of every core's proof tree using raw antipodal rays
+//!
+//! Supports arbitrary `4 <= K <= 256` (both `K = 128` / 512 rays and `K = 256` / 1024 rays)
+//! in a single binary with zero-allocation per-core scratch buffers and LPT parallel scheduling.
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive};
 use rayon::prelude::*;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+fn prof_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("MARK_COVER_PROFILE").is_ok())
+}
+
+static VP_CALLS: AtomicU64 = AtomicU64::new(0);
+static VP_POLISH: AtomicU64 = AtomicU64::new(0);
+static VP_ROUNDS: AtomicU64 = AtomicU64::new(0);
+static VP_SINC_NS: AtomicU64 = AtomicU64::new(0);
+static VP_FILTER_NS: AtomicU64 = AtomicU64::new(0);
+static VP_1A_NS: AtomicU64 = AtomicU64::new(0);
+static VP_1B_NS: AtomicU64 = AtomicU64::new(0);
+static VP_2_NS: AtomicU64 = AtomicU64::new(0);
+static VP_LINES_NS: AtomicU64 = AtomicU64::new(0);
+static VP_BINS: AtomicU64 = AtomicU64::new(0);
+static VP_1A_OK: AtomicU64 = AtomicU64::new(0);
+static VP_1B_OK: AtomicU64 = AtomicU64::new(0);
+static VP_STAGE2: AtomicU64 = AtomicU64::new(0);
+static VP_S2_REEMIT: AtomicU64 = AtomicU64::new(0);
+static VP_S2_SAME: AtomicU64 = AtomicU64::new(0);
+static VP_S2_CHANGED: AtomicU64 = AtomicU64::new(0);
+static VP_S2_DEAD: AtomicU64 = AtomicU64::new(0);
+static VP_1A_RAYS: AtomicU64 = AtomicU64::new(0);
+static VP_ACT_RAW_SUM: AtomicU64 = AtomicU64::new(0);
+static VP_PAIRS: AtomicU64 = AtomicU64::new(0);
+static VP_PAIRS_SEP: AtomicU64 = AtomicU64::new(0);
+
+fn dump_verify_prof(tag: &str) {
+    if !prof_enabled() {
+        return;
+    }
+    let ms = |a: &AtomicU64| a.load(Ordering::Relaxed) as f64 / 1e6;
+    let calls = VP_CALLS.load(Ordering::Relaxed);
+    let polish = VP_POLISH.load(Ordering::Relaxed);
+    let rounds = VP_ROUNDS.load(Ordering::Relaxed);
+    let bins = VP_BINS.load(Ordering::Relaxed).max(1);
+    let pairs = VP_PAIRS.load(Ordering::Relaxed).max(1);
+    let non_sep = pairs.saturating_sub(VP_PAIRS_SEP.load(Ordering::Relaxed)).max(1);
+    eprintln!(
+        "[vprof {tag}] calls={calls} (polish={polish}) rounds={rounds} | sinc={:.1}ms filt={:.1}ms 1a={:.1}ms 1b={:.1}ms s2={:.1}ms lines={:.1}ms",
+        ms(&VP_SINC_NS),
+        ms(&VP_FILTER_NS),
+        ms(&VP_1A_NS),
+        ms(&VP_1B_NS),
+        ms(&VP_2_NS),
+        ms(&VP_LINES_NS),
+    );
+    eprintln!(
+        "[vprof {tag}] pairs={pairs} (sep={} {:.1}%) avg_act_raw={:.1} | bins={bins} (1a_ok={:.1}% 1b_ok={:.1}% s2={:.1}%) avg_1a_rays={:.1} | s2: reemit={} same={} chg={} dead={}",
+        VP_PAIRS_SEP.load(Ordering::Relaxed),
+        100.0 * VP_PAIRS_SEP.load(Ordering::Relaxed) as f64 / pairs as f64,
+        VP_ACT_RAW_SUM.load(Ordering::Relaxed) as f64 / non_sep as f64,
+        100.0 * VP_1A_OK.load(Ordering::Relaxed) as f64 / bins as f64,
+        100.0 * VP_1B_OK.load(Ordering::Relaxed) as f64 / bins as f64,
+        100.0 * VP_STAGE2.load(Ordering::Relaxed) as f64 / bins as f64,
+        VP_1A_RAYS.load(Ordering::Relaxed) as f64 / bins as f64,
+        VP_S2_REEMIT.load(Ordering::Relaxed),
+        VP_S2_SAME.load(Ordering::Relaxed),
+        VP_S2_CHANGED.load(Ordering::Relaxed),
+        VP_S2_DEAD.load(Ordering::Relaxed),
+    );
+}
+
 use crate::cert::{AngleBinSpec, Certificate, CoreCert, LeafReason, ProofNode};
+use crate::geom::{AngleMask, MAX_CHUNKS, MAX_K, MAX_RAYS};
 use crate::poly::{is_strictly_tighter, Poly};
 
 #[derive(Debug, Clone)]
@@ -106,21 +174,8 @@ fn verify_part1_independent(cert: &Certificate) -> Result<(usize, usize), String
         return Err("Part 1 must have qt > 0 and non-empty intervals".to_string());
     }
 
-    let one = rat_i(1);
-    let two = rat_i(2);
-    let half_u = rat(cert.unit, 2);
-    let h_rat = rat_i(cert.half_board);
-    let r_rat = rat_i(cert.own_radius);
-    let tau_limit = rat(2, 5);
-
-    let h_fn = |t: &BigRational| -> BigRational {
-        let t2 = t * t;
-        (&half_u * (&one + &two * t - &t2)) / (&one + &t2)
-    };
-
+    // Sequential contiguity check on t-endpoints first.
     let mut cur_t = 0i64;
-    let mut total_slices = 0usize;
-
     for (iv_i, iv) in p1.intervals.iter().enumerate() {
         if iv.t0_num != cur_t {
             return Err(format!(
@@ -135,133 +190,154 @@ fn verify_part1_independent(cert: &Certificate) -> Result<(usize, usize), String
             ));
         }
         cur_t = iv.t1_num;
-
-        let t0 = rat(iv.t0_num, p1.qt);
-        let t1 = rat(iv.t1_num, p1.qt);
-        let tm = (&t0 + &t1) / &two;
-        let tau_max = ((&t1 - &t0) / &two) / (&one + &t0 * &tm);
-        if tau_max > tau_limit {
-            return Err(format!(
-                "Part 1 interval {iv_i} has tau_max = {tau_max} > 2/5"
-            ));
-        }
-
-        let tm2 = &tm * &tm;
-        let den_m = &one + &tm2;
-        let cm = (&one - &tm2) / &den_m;
-        let sm = (&two * &tm) / &den_m;
-        if !cm.is_positive() || !sm.is_positive() {
-            return Err(format!("Part 1 interval {iv_i} non-positive cm/sm"));
-        }
-
-        let h0 = h_fn(&t0);
-        let h1 = h_fn(&t1);
-        let b_bound = &h_rat - if h0 <= h1 { h0 } else { h1 };
-        if !b_bound.is_positive() {
-            return Err(format!("Part 1 interval {iv_i} non-positive center bound"));
-        }
-
-        let tau2 = &tau_max * &tau_max;
-        let s_tau = (&one + &two * &tau_max - &tau2) / (&one + &tau2);
-        let r_eff = &r_rat / &s_tau;
-        let two_r = &r_eff + &r_eff;
-        let u_max = &b_bound * (&cm + &sm);
-
-        let rot_marks: Vec<(BigRational, BigRational)> = cert
-            .marks
-            .iter()
-            .map(|&[mx, my]| {
-                let x = rat_i(mx);
-                let y = rat_i(my);
-                (&cm * &x + &sm * &y, -&sm * &x + &cm * &y)
-            })
-            .collect();
-
-        if iv.slices.is_empty() {
-            return Err(format!("Part 1 interval {iv_i} has no slices"));
-        }
-        if rat_i(iv.slices[0].u_lo) > -&u_max {
-            return Err(format!(
-                "Part 1 interval {iv_i} left slice {} > -u_max",
-                iv.slices[0].u_lo
-            ));
-        }
-
-        let mut prev_u = iv.slices[0].u_lo;
-        for (si, sl) in iv.slices.iter().enumerate() {
-            if sl.u_lo != prev_u || sl.u_lo >= sl.u_hi {
-                return Err(format!(
-                    "Part 1 interval {iv_i} slice {si} bad u-span [{}, {}] (expected start {prev_u})",
-                    sl.u_lo, sl.u_hi
-                ));
-            }
-            if sl.marks.is_empty() {
-                return Err(format!("Part 1 interval {iv_i} slice {si} empty marks"));
-            }
-            prev_u = sl.u_hi;
-            let ul = rat_i(sl.u_lo);
-            let uh = rat_i(sl.u_hi);
-
-            let v_lo_1 = (&cm * &ul - &b_bound) / &sm;
-            let v_lo_2 = (-&b_bound - &sm * &uh) / &cm;
-            let v_lo = if v_lo_1 >= v_lo_2 { v_lo_1 } else { v_lo_2 };
-
-            let v_hi_1 = (&cm * &uh + &b_bound) / &sm;
-            let v_hi_2 = (&b_bound - &sm * &ul) / &cm;
-            let v_hi = if v_hi_1 <= v_hi_2 { v_hi_1 } else { v_hi_2 };
-
-            for &mi in &sl.marks {
-                if mi >= rot_marks.len() {
-                    return Err(format!(
-                        "Part 1 interval {iv_i} slice {si} invalid mark {mi}"
-                    ));
-                }
-                let u = &rot_marks[mi].0;
-                if u - &r_eff > ul || u + &r_eff < uh {
-                    return Err(format!(
-                        "Part 1 interval {iv_i} slice {si} mark {mi} misses horizontal span"
-                    ));
-                }
-            }
-
-            let first_v = &rot_marks[sl.marks[0]].1;
-            if first_v - &r_eff > v_lo {
-                return Err(format!(
-                    "Part 1 interval {iv_i} slice {si} misses bottom boundary"
-                ));
-            }
-            for w in sl.marks.windows(2) {
-                let va = &rot_marks[w[0]].1;
-                let vb = &rot_marks[w[1]].1;
-                if vb - va > two_r {
-                    return Err(format!(
-                        "Part 1 interval {iv_i} slice {si} vertical gap between {} and {}",
-                        w[0], w[1]
-                    ));
-                }
-            }
-            let last_v = &rot_marks[*sl.marks.last().unwrap()].1;
-            if last_v + &r_eff < v_hi {
-                return Err(format!(
-                    "Part 1 interval {iv_i} slice {si} misses top boundary"
-                ));
-            }
-            total_slices += 1;
-        }
-
-        if rat_i(prev_u) < u_max {
-            return Err(format!(
-                "Part 1 interval {iv_i} right slice {prev_u} < +u_max"
-            ));
-        }
     }
-
     if cur_t != p1.qt {
         return Err(format!(
             "Part 1 intervals end at {cur_t}, expected {}",
             p1.qt
         ));
     }
+
+    // Parallel exact BigRational strip-sweep verification across all intervals.
+    let slice_counts: Result<Vec<usize>, String> = p1
+        .intervals
+        .par_iter()
+        .enumerate()
+        .map(|(iv_i, iv)| {
+            let one = rat_i(1);
+            let two = rat_i(2);
+            let half_u = rat(cert.unit, 2);
+            let h_rat = rat_i(cert.half_board);
+            let r_rat = rat_i(cert.own_radius);
+            let tau_limit = rat(2, 5);
+
+            let h_fn = |t: &BigRational| -> BigRational {
+                let t2 = t * t;
+                (&half_u * (&one + &two * t - &t2)) / (&one + &t2)
+            };
+
+            let t0 = rat(iv.t0_num, p1.qt);
+            let t1 = rat(iv.t1_num, p1.qt);
+            let tm = (&t0 + &t1) / &two;
+            let tau_max = ((&t1 - &t0) / &two) / (&one + &t0 * &tm);
+            if tau_max > tau_limit {
+                return Err(format!(
+                    "Part 1 interval {iv_i} has tau_max = {tau_max} > 2/5"
+                ));
+            }
+
+            let tm2 = &tm * &tm;
+            let den_m = &one + &tm2;
+            let cm = (&one - &tm2) / &den_m;
+            let sm = (&two * &tm) / &den_m;
+            if !cm.is_positive() || !sm.is_positive() {
+                return Err(format!("Part 1 interval {iv_i} non-positive cm/sm"));
+            }
+
+            let h0 = h_fn(&t0);
+            let h1 = h_fn(&t1);
+            let b_bound = &h_rat - if h0 <= h1 { h0 } else { h1 };
+            if !b_bound.is_positive() {
+                return Err(format!("Part 1 interval {iv_i} non-positive center bound"));
+            }
+
+            let tau2 = &tau_max * &tau_max;
+            let s_tau = (&one + &two * &tau_max - &tau2) / (&one + &tau2);
+            let r_eff = &r_rat / &s_tau;
+            let two_r = &r_eff + &r_eff;
+            let u_max = &b_bound * (&cm + &sm);
+
+            let rot_marks: Vec<(BigRational, BigRational)> = cert
+                .marks
+                .iter()
+                .map(|&[mx, my]| {
+                    let x = rat_i(mx);
+                    let y = rat_i(my);
+                    (&cm * &x + &sm * &y, -&sm * &x + &cm * &y)
+                })
+                .collect();
+
+            if iv.slices.is_empty() {
+                return Err(format!("Part 1 interval {iv_i} has no slices"));
+            }
+            if rat_i(iv.slices[0].u_lo) > -&u_max {
+                return Err(format!(
+                    "Part 1 interval {iv_i} left slice {} > -u_max",
+                    iv.slices[0].u_lo
+                ));
+            }
+
+            let mut prev_u = iv.slices[0].u_lo;
+            for (si, sl) in iv.slices.iter().enumerate() {
+                if sl.u_lo != prev_u || sl.u_lo >= sl.u_hi {
+                    return Err(format!(
+                        "Part 1 interval {iv_i} slice {si} bad u-span [{}, {}] (expected start {prev_u})",
+                        sl.u_lo, sl.u_hi
+                    ));
+                }
+                if sl.marks.is_empty() {
+                    return Err(format!("Part 1 interval {iv_i} slice {si} empty marks"));
+                }
+                prev_u = sl.u_hi;
+                let ul = rat_i(sl.u_lo);
+                let uh = rat_i(sl.u_hi);
+
+                let v_lo_1 = (&cm * &ul - &b_bound) / &sm;
+                let v_lo_2 = (-&b_bound - &sm * &uh) / &cm;
+                let v_lo = if v_lo_1 >= v_lo_2 { v_lo_1 } else { v_lo_2 };
+
+                let v_hi_1 = (&cm * &uh + &b_bound) / &sm;
+                let v_hi_2 = (&b_bound - &sm * &ul) / &cm;
+                let v_hi = if v_hi_1 <= v_hi_2 { v_hi_1 } else { v_hi_2 };
+
+                for &mi in &sl.marks {
+                    if mi >= rot_marks.len() {
+                        return Err(format!(
+                            "Part 1 interval {iv_i} slice {si} invalid mark {mi}"
+                        ));
+                    }
+                    let u = &rot_marks[mi].0;
+                    if u - &r_eff > ul || u + &r_eff < uh {
+                        return Err(format!(
+                            "Part 1 interval {iv_i} slice {si} mark {mi} misses horizontal span"
+                        ));
+                    }
+                }
+
+                let first_v = &rot_marks[sl.marks[0]].1;
+                if first_v - &r_eff > v_lo {
+                    return Err(format!(
+                        "Part 1 interval {iv_i} slice {si} misses bottom boundary"
+                    ));
+                }
+                for w in sl.marks.windows(2) {
+                    let va = &rot_marks[w[0]].1;
+                    let vb = &rot_marks[w[1]].1;
+                    if vb - va > two_r {
+                        return Err(format!(
+                            "Part 1 interval {iv_i} slice {si} vertical gap between {} and {}",
+                            w[0], w[1]
+                        ));
+                    }
+                }
+                let last_v = &rot_marks[*sl.marks.last().unwrap()].1;
+                if last_v + &r_eff < v_hi {
+                    return Err(format!(
+                        "Part 1 interval {iv_i} slice {si} misses top boundary"
+                    ));
+                }
+            }
+
+            if rat_i(prev_u) < u_max {
+                return Err(format!(
+                    "Part 1 interval {iv_i} right slice {prev_u} < +u_max"
+                ));
+            }
+            Ok(iv.slices.len())
+        })
+        .collect();
+
+    let total_slices: usize = slice_counts?.into_iter().sum();
     Ok((p1.intervals.len(), total_slices))
 }
 
@@ -327,6 +403,19 @@ fn verify_part2_independent(cert: &Certificate) -> Result<(usize, usize), String
     core_images.sort_unstable();
     core_images.dedup();
 
+    // Fast O(1) lookup set for exact-size cores (complement = u_mask) + fallback list for smaller cores.
+    let full_mask: u64 = if m == 64 { u64::MAX } else { (1u64 << m) - 1 };
+    let mut exact_hole_set: HashSet<u64> = HashSet::with_capacity(core_images.len());
+    let mut small_core_images: Vec<u64> = Vec::new();
+    for &cm in &core_images {
+        let comp = full_mask & !cm;
+        if comp.count_ones() as usize == k_holes {
+            exact_hole_set.insert(comp);
+        } else if (comp.count_ones() as usize) > k_holes {
+            small_core_images.push(cm);
+        }
+    }
+
     // Exhaustively enumerate ALL C(m, k_holes) subsets and verify EVERY single one is refuted!
     let mut total_subsets = 0usize;
     let mut canon_orbits = HashSet::new();
@@ -338,7 +427,8 @@ fn verify_part2_independent(cert: &Certificate) -> Result<(usize, usize), String
         rem: usize,
         cur: &mut Vec<usize>,
         sym_perms: &[Vec<usize>],
-        core_images: &[u64],
+        exact_hole_set: &HashSet<u64>,
+        small_core_images: &[u64],
         total_subsets: &mut usize,
         canon_orbits: &mut HashSet<u64>,
     ) -> Result<(), String> {
@@ -349,7 +439,6 @@ fn verify_part2_independent(cert: &Certificate) -> Result<(usize, usize), String
             }
             *total_subsets += 1;
 
-            // Compute canonical orbit representative.
             let mut best = u_mask;
             for perm in sym_perms {
                 let mut img = 0u64;
@@ -365,9 +454,8 @@ fn verify_part2_independent(cert: &Certificate) -> Result<(usize, usize), String
             }
             canon_orbits.insert(best);
 
-            // Check that at least one core image is completely disjoint from u_mask
-            // (i.e., fully contained in occupied marks M \ U).
-            let refuted = core_images.iter().any(|&cm| (cm & u_mask) == 0);
+            let refuted = exact_hole_set.contains(&u_mask)
+                || small_core_images.iter().any(|&cm| (cm & u_mask) == 0);
             if !refuted {
                 return Err(format!(
                     "Uncovered hole subset {:?} is NOT refuted by any symmetry image of any Part 3 core!",
@@ -387,7 +475,8 @@ fn verify_part2_independent(cert: &Certificate) -> Result<(usize, usize), String
                 rem - 1,
                 cur,
                 sym_perms,
-                core_images,
+                exact_hole_set,
+                small_core_images,
                 total_subsets,
                 canon_orbits,
             )?;
@@ -402,7 +491,8 @@ fn verify_part2_independent(cert: &Certificate) -> Result<(usize, usize), String
         k_holes,
         &mut cur,
         &sym_perms,
-        &core_images,
+        &exact_hole_set,
+        &small_core_images,
         &mut total_subsets,
         &mut canon_orbits,
     )?;
@@ -430,6 +520,7 @@ fn verify_part2_independent(cert: &Certificate) -> Result<(usize, usize), String
 
 struct VerifierGeom {
     k: usize,
+    n_words: usize,
     unit: i64,
     half_board: i64,
     own_radius: i64,
@@ -439,17 +530,22 @@ struct VerifierGeom {
     ray_x: Vec<i64>,
     ray_y: Vec<i64>,
     ray_l: Vec<i64>,
-    half_width: Vec<Vec<i64>>,
-    min_half_width: Vec<i64>,
-    max_half_width: Vec<i64>,
+    /// 90-degree periodic flat table: hw_quad_flat[b * k + (j % k)].
+    hw_quad_flat: Vec<i64>,
+    min_hw_quad: Vec<i64>,
+    max_hw_quad: Vec<i64>,
     n_chunks: usize,
-    chunk_masks: Vec<u128>,
-    chunk_min_w: Vec<Vec<i64>>,
+    chunk_masks: Vec<AngleMask>,
+    chunk_min_w_quad: Vec<Vec<i64>>,
     wall_off: Vec<i64>,
     own_reach: Vec<i64>,
     end_plateau: Vec<i64>,
     contains_pi4: Vec<bool>,
     u_sqrt2_floor: i64,
+    max_xout: i64,
+    max_reach_plus_u: i64,
+    /// Complete permutation of `0..4K` in dyadic angular order around offset 0 (zero shortcuts!).
+    dyadic_offsets: Vec<usize>,
 }
 
 impl VerifierGeom {
@@ -461,9 +557,23 @@ impl VerifierGeom {
     ) -> Result<Self, String> {
         let k = spec.k;
         let q = spec.q;
-        if k < 4 || k > 128 || spec.grid.len() != k + 1 || q <= 0 {
-            return Err("invalid angle_bins specification".to_string());
+        if k < 4 || k > MAX_K || spec.grid.len() != k + 1 || q <= 0 || q > 10_000 {
+            return Err(format!("invalid angle_bins specification (k={k}, q={q})"));
         }
+        if unit <= 0 || unit > 100_000_000 {
+            return Err(format!("unit ({unit}) out of safe range (1..=100_000_000)"));
+        }
+        if half_board <= 0 || half_board > 1_000_000_000 {
+            return Err(format!(
+                "half_board ({half_board}) out of safe range (1..=1_000_000_000)"
+            ));
+        }
+        if own_radius <= 0 || own_radius > unit {
+            return Err(format!(
+                "own_radius ({own_radius}) out of safe range (1..={unit})"
+            ));
+        }
+        let n_words = (k + 63) >> 6;
         if spec.grid[0] != 0 || spec.grid[k] != q {
             return Err("angle_bins grid endpoints must be 0 and Q".to_string());
         }
@@ -484,12 +594,23 @@ impl VerifierGeom {
             let c = cr / d;
             let s = sr / d;
             let l = lr / d;
+            if l <= 0 || l > 100_000_000 {
+                return Err(format!("ray length ({l}) out of safe range (1..=100_000_000)"));
+            }
             if (c as i128).pow(2) + (s as i128).pow(2) != (l as i128).pow(2) {
                 return Err("Pythagorean identity failed".to_string());
             }
             end_c.push(c);
             end_s.push(s);
             end_l.push(l);
+        }
+
+        let max_ray_l = end_l.iter().copied().max().unwrap_or(0);
+        if (unit as i128) * (max_ray_l as i128) > 1_000_000_000_000_000_000i128 {
+            return Err(format!(
+                "unit * max_ray_l ({} * {}) exceeds safe i64/i128 product cap 1e18",
+                unit, max_ray_l
+            ));
         }
 
         let n_rays = 4 * k;
@@ -514,9 +635,10 @@ impl VerifierGeom {
             ray_l[i + 3 * k] = end_l[i];
         }
 
+        // Exact half-width table W[b][j % k] (exact 90-degree symmetry of unit square).
         let big_u = BigInt::from(unit);
         let big_q = BigInt::from(q);
-        let mut half_width = vec![vec![0i64; n_rays]; k];
+        let mut hw_quad_flat = vec![0i64; k * k];
         for b in 0..k {
             let g0 = BigInt::from(spec.grid[b]);
             let g1 = BigInt::from(spec.grid[b + 1]);
@@ -524,12 +646,15 @@ impl VerifierGeom {
             let d_b = &big_q * &big_q + &g0 * &g1;
             let denom = BigInt::from(4) * (&a_b * &a_b + &d_b * &d_b);
             let b_next = (b + 1) % k;
-            for j in 0..n_rays {
-                let jm = j % k;
-                if jm == b || jm == b_next {
+            let row_off = b * k;
+            for j in 0..k {
+                if j == b || j == b_next {
                     let base = &big_u * BigInt::from(ray_l[j]) * &d_b;
                     let rad = (&base * &base) / &denom;
-                    half_width[b][j] = rad.sqrt().to_i64().unwrap();
+                    hw_quad_flat[row_off + j] = rad
+                        .sqrt()
+                        .to_i64()
+                        .ok_or_else(|| format!("incident hw_quad overflow at b={b}, j={j}"))?;
                 } else {
                     let rx = ray_x[j] as i128;
                     let ry = ray_y[j] as i128;
@@ -545,7 +670,8 @@ impl VerifierGeom {
                             best = v;
                         }
                     }
-                    half_width[b][j] = best as i64;
+                    hw_quad_flat[row_off + j] = i64::try_from(best)
+                        .map_err(|_| format!("non-incident hw_quad overflow at b={b}, j={j}"))?;
                 }
             }
         }
@@ -555,11 +681,22 @@ impl VerifierGeom {
             let two_r2 = BigInt::from(2) * BigInt::from(own_radius) * BigInt::from(own_radius);
             ((&two_r2 - BigInt::from(1)).sqrt() + BigInt::from(1))
                 .to_i64()
-                .unwrap()
+                .ok_or_else(|| "r_sqrt2_ceil overflows i64".to_string())?
         };
         let u_sqrt2_floor = {
             let two_u2 = BigInt::from(2) * BigInt::from(unit) * BigInt::from(unit);
-            two_u2.sqrt().to_i64().unwrap()
+            two_u2
+                .sqrt()
+                .to_i64()
+                .ok_or_else(|| "u_sqrt2_floor overflows i64".to_string())?
+        };
+        // Exact ceil(U * sqrt(2) / 2) = isqrt(ceil(U^2 / 2) - 1) + 1: strict upper bound on half-extent.
+        let max_xout = {
+            let u2 = BigInt::from(unit) * BigInt::from(unit);
+            let ceil_half_u2 = (&u2 + BigInt::from(1)) / BigInt::from(2);
+            ((&ceil_half_u2 - BigInt::from(1)).sqrt() + BigInt::from(1))
+                .to_i64()
+                .ok_or_else(|| "max_xout overflows i64".to_string())?
         };
 
         let mut wall_off = vec![0i64; k];
@@ -571,7 +708,8 @@ impl VerifierGeom {
             let c = end_c[ep] as i128;
             let s = end_s[ep] as i128;
             let l = end_l[ep] as i128;
-            end_plateau[ep] = (((unit as i128) * l) / c.max(s)) as i64;
+            end_plateau[ep] = i64::try_from(((unit as i128) * l) / c.max(s))
+                .map_err(|_| format!("end_plateau overflow at ep={ep}"))?;
         }
 
         for b in 0..k {
@@ -581,8 +719,12 @@ impl VerifierGeom {
                 let c = end_c[ep] as i128;
                 let s = end_s[ep] as i128;
                 let l = end_l[ep] as i128;
-                w_min = w_min.min((((unit as i128) * (c + s)) / (2 * l)) as i64);
-                r_max = r_max.max((((own_radius as i128) * (c + s) + l - 1) / l) as i64);
+                let w_ep = i64::try_from(((unit as i128) * (c + s)) / (2 * l))
+                    .map_err(|_| format!("wall_off overflow at b={b}, ep={ep}"))?;
+                let r_ep = i64::try_from(((own_radius as i128) * (c + s) + l - 1) / l)
+                    .map_err(|_| format!("own_reach overflow at b={b}, ep={ep}"))?;
+                w_min = w_min.min(w_ep);
+                r_max = r_max.max(r_ep);
             }
             wall_off[b] = w_min;
 
@@ -594,36 +736,95 @@ impl VerifierGeom {
             } else {
                 own_reach[b] = r_max;
             }
-        }
-
-        let mut min_half_width = vec![i64::MAX; n_rays];
-        let mut max_half_width = vec![0i64; n_rays];
-        for b in 0..k {
-            for j in 0..n_rays {
-                let w = half_width[b][j];
-                if w < min_half_width[j] { min_half_width[j] = w; }
-                if w > max_half_width[j] { max_half_width[j] = w; }
+            if own_reach[b] > 100_000_000 {
+                return Err(format!(
+                    "own_reach[{b}] ({}) exceeds safe cap 100_000_000",
+                    own_reach[b]
+                ));
             }
         }
-        let n_chunks = if k >= 8 && k % 8 == 0 { 8 } else if k >= 4 && k % 4 == 0 { 4 } else { 1 };
+        let max_reach_plus_u = unit + own_reach.iter().copied().max().unwrap_or(unit);
+
+        let mut min_hw_quad = vec![i64::MAX; k];
+        let mut max_hw_quad = vec![0i64; k];
+        for b in 0..k {
+            let row = &hw_quad_flat[b * k..(b + 1) * k];
+            for j in 0..k {
+                let w = row[j];
+                if w < min_hw_quad[j] {
+                    min_hw_quad[j] = w;
+                }
+                if w > max_hw_quad[j] {
+                    max_hw_quad[j] = w;
+                }
+            }
+        }
+
+        let n_chunks = if k >= 256 && k % 32 == 0 {
+            32
+        } else if k >= 16 && k % 16 == 0 {
+            16
+        } else if k >= 8 && k % 8 == 0 {
+            8
+        } else if k >= 4 && k % 4 == 0 {
+            4
+        } else {
+            1
+        };
+        assert!(n_chunks <= MAX_CHUNKS);
         let chunk_sz = k / n_chunks;
-        let mut chunk_masks = vec![0u128; n_chunks];
-        let mut chunk_min_w = vec![vec![i64::MAX; n_rays]; n_chunks];
+        let mut chunk_masks = vec![AngleMask::EMPTY; n_chunks];
+        let mut chunk_min_w_quad = vec![vec![i64::MAX; k]; n_chunks];
         for c in 0..n_chunks {
-            let mut cm = 0u128;
+            let mut cm = AngleMask::EMPTY;
             for b in (c * chunk_sz)..((c + 1) * chunk_sz) {
-                cm |= 1u128 << b;
-                for j in 0..n_rays {
-                    if half_width[b][j] < chunk_min_w[c][j] {
-                        chunk_min_w[c][j] = half_width[b][j];
+                cm.set(b);
+                let row = &hw_quad_flat[b * k..(b + 1) * k];
+                for j in 0..k {
+                    if row[j] < chunk_min_w_quad[c][j] {
+                        chunk_min_w_quad[c][j] = row[j];
                     }
                 }
             }
             chunk_masks[c] = cm;
         }
 
+        // Build complete dyadic permutation of `0..4K` starting at offset 0 (every raw ray included once).
+        let mut dyadic_offsets = Vec::with_capacity(n_rays);
+        let mut seen_off = vec![false; n_rays];
+        dyadic_offsets.push(0);
+        seen_off[0] = true;
+        let half_semi = k; // 90 deg = K rays
+        let mut step = (half_semi / 2).max(1);
+        while step >= 1 {
+            let mut off = step;
+            while off <= half_semi {
+                for cand in [off, n_rays - off] {
+                    if !seen_off[cand] {
+                        seen_off[cand] = true;
+                        dyadic_offsets.push(cand);
+                    }
+                }
+                off += step;
+            }
+            if step == 1 {
+                break;
+            }
+            step /= 2;
+        }
+        for off in (half_semi + 1)..=(n_rays / 2) {
+            for cand in [off, n_rays - off] {
+                if !seen_off[cand] {
+                    seen_off[cand] = true;
+                    dyadic_offsets.push(cand);
+                }
+            }
+        }
+        debug_assert_eq!(dyadic_offsets.len(), n_rays);
+
         Ok(Self {
             k,
+            n_words,
             unit,
             half_board,
             own_radius,
@@ -633,18 +834,26 @@ impl VerifierGeom {
             ray_x,
             ray_y,
             ray_l,
-            half_width,
-            min_half_width,
-            max_half_width,
+            hw_quad_flat,
+            min_hw_quad,
+            max_hw_quad,
             n_chunks,
             chunk_masks,
-            chunk_min_w,
+            chunk_min_w_quad,
             wall_off,
             own_reach,
             end_plateau,
             contains_pi4,
             u_sqrt2_floor,
+            max_xout,
+            max_reach_plus_u,
+            dyadic_offsets,
         })
+    }
+
+    #[inline(always)]
+    fn hw(&self, b: usize, j_mod: usize) -> i64 {
+        self.hw_quad_flat[b * self.k + j_mod]
     }
 
     #[inline]
@@ -663,7 +872,8 @@ impl VerifierGeom {
         if rem <= 0 {
             return 0;
         }
-        ((rem * l) / (2 * c * s)).min(self.end_plateau[ep] as i128) as i64
+        i64::try_from(((rem * l) / (2 * c * s)).min(self.end_plateau[ep] as i128))
+            .expect("chord_at_ep i64 overflow")
     }
 
     #[inline]
@@ -695,7 +905,7 @@ impl VerifierGeom {
         if num < 0 {
             return None;
         }
-        Some((num / (2 * l * l)) as i64)
+        Some(i64::try_from(num / (2 * l * l)).expect("forbid_at_ep i64 overflow"))
     }
 
     #[inline]
@@ -736,24 +946,232 @@ impl VerifierGeom {
     }
 }
 
+/// Precomputed raw-ray C1+C2+C4 domains and full-set C3 domains per mark for fast core init.
+struct BaseMarkDomains {
+    live: Vec<AngleMask>,
+    polys: Vec<Vec<Poly>>,
+    c3_nbr_mask: Vec<u64>,
+    c3_all_live: Vec<AngleMask>,
+    c3_all_polys: Vec<Vec<Poly>>,
+}
+
+impl BaseMarkDomains {
+    fn build(all_marks: &[[i64; 2]], g: &VerifierGeom) -> Result<Self, String> {
+        let m = all_marks.len();
+        let c3_dist = 2 * g.unit;
+        let mut c3_nbr_mask = vec![0u64; m];
+        for i in 0..m {
+            for j in 0..m {
+                if i != j
+                    && (all_marks[i][0] - all_marks[j][0]).abs() <= c3_dist
+                    && (all_marks[i][1] - all_marks[j][1]).abs() <= c3_dist
+                {
+                    c3_nbr_mask[i] |= 1u64 << j;
+                }
+            }
+        }
+        let rows: Result<Vec<(AngleMask, Vec<Poly>, AngleMask, Vec<Poly>)>, String> = (0..m)
+            .into_par_iter()
+            .map(|mi| {
+                let (l, p) = init_mark_c1_c2_c4_raw(mi, all_marks, g)?;
+                let mut lc = l;
+                let mut pc = p.clone();
+                apply_c3_raw(mi, all_marks, c3_nbr_mask[mi], g, &mut lc, &mut pc);
+                Ok((l, p, lc, pc))
+            })
+            .collect();
+        let rows = rows?;
+        let mut live = Vec::with_capacity(m);
+        let mut polys = Vec::with_capacity(m);
+        let mut c3_all_live = Vec::with_capacity(m);
+        let mut c3_all_polys = Vec::with_capacity(m);
+        for (l, p, lc, pc) in rows {
+            live.push(l);
+            polys.push(p);
+            c3_all_live.push(lc);
+            c3_all_polys.push(pc);
+        }
+        Ok(Self {
+            live,
+            polys,
+            c3_nbr_mask,
+            c3_all_live,
+            c3_all_polys,
+        })
+    }
+}
+
+fn apply_c3_raw(
+    mi: usize,
+    all_marks: &[[i64; 2]],
+    nbr_mask: u64,
+    g: &VerifierGeom,
+    live: &mut AngleMask,
+    polys: &mut [Poly],
+) {
+    if nbr_mask == 0 || live.is_empty() {
+        return;
+    }
+    let [mx, my] = all_marks[mi];
+    let k = g.k;
+    let ws = live.words64();
+    for wi in 0..g.n_words {
+        let mut bits = ws[wi];
+        let base_b = wi << 6;
+        while bits != 0 {
+            let b = base_b + bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let rays = g.incident_rays(b);
+            let mut p = polys[b];
+            let mut nm = nbr_mask;
+            while nm != 0 {
+                let t = nm.trailing_zeros() as usize;
+                nm &= nm - 1;
+                let dx = mx - all_marks[t][0];
+                let dy = my - all_marks[t][1];
+                let mut hps = [(0i64, 0i64, 0i128); 8];
+                for (idx, &j) in rays.iter().enumerate() {
+                    let d_dot =
+                        (dx as i128) * (g.ray_x[j] as i128) + (dy as i128) * (g.ray_y[j] as i128);
+                    hps[idx] = (
+                        g.ray_x[j],
+                        g.ray_y[j],
+                        (g.hw(b, j % k) as i128) - d_dot,
+                    );
+                }
+                p = p.clip_union(&hps);
+                if p.is_empty() {
+                    break;
+                }
+            }
+            if p.is_empty() {
+                live.clear(b);
+                polys[b] = Poly::EMPTY;
+            } else {
+                polys[b] = p;
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 struct VerifierState {
-    live: Vec<u128>,
-    polys: Vec<Vec<Poly>>,
+    k: usize,
+    n_words: usize,
+    live: Vec<AngleMask>,
+    /// Flat `[sq * k + bin]` layout: single allocation per state instead of `nc` Vecs!
+    polys: Vec<Poly>,
+    bboxes: Vec<[i32; 4]>,
+    bbox_dirty: u64,
+    news: [i64; 64],
+    lines_dirty: u64,
+}
+
+impl VerifierState {
+    #[inline]
+    fn copy_from(&mut self, src: &Self) {
+        self.k = src.k;
+        self.n_words = src.n_words;
+        self.live.copy_from_slice(&src.live);
+        self.polys.copy_from_slice(&src.polys);
+        self.bboxes.copy_from_slice(&src.bboxes);
+        self.bbox_dirty = src.bbox_dirty;
+        self.news = src.news;
+        self.lines_dirty = src.lines_dirty;
+    }
+
+    #[inline]
+    fn refresh_bbox(&mut self, s: usize) {
+        let m = self.live[s];
+        if m.is_empty() {
+            self.bboxes[s] = [0, -1, 0, -1];
+            self.bbox_dirty &= !(1u64 << s);
+            return;
+        }
+        let base = s * self.k;
+        let b0 = m.first_bit().unwrap();
+        let (mut x0, mut x1, mut y0, mut y1) = self.polys[base + b0].bbox();
+        let ws = m.words64();
+        for wi in 0..self.n_words {
+            let mut bits = ws[wi];
+            let base_b = wi << 6;
+            while bits != 0 {
+                let b = base_b + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let (bx0, bx1, by0, by1) = self.polys[base + b].bbox();
+                if bx0 < x0 { x0 = bx0; }
+                if bx1 > x1 { x1 = bx1; }
+                if by0 < y0 { y0 = by0; }
+                if by1 > y1 { y1 = by1; }
+            }
+        }
+        self.bboxes[s] = [x0, x1, y0, y1];
+        self.bbox_dirty &= !(1u64 << s);
+    }
+
+    #[inline]
+    fn get_bbox(&mut self, s: usize) -> Option<(i32, i32, i32, i32)> {
+        if self.live[s].is_empty() {
+            return None;
+        }
+        if (self.bbox_dirty & (1u64 << s)) != 0 {
+            self.refresh_bbox(s);
+        }
+        let [x0, x1, y0, y1] = self.bboxes[s];
+        Some((x0, x1, y0, y1))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ActRaw {
+    j_mod: u32,
+    tol: u32,
+    rx: i64,
+    ry: i64,
+    base_tol: i64,
+}
+
+/// Pre-allocated per-core scratch buffers for zero-allocation exact raw-ray replay.
+struct VerifyScratch {
+    s_inc: Vec<i64>,
+    s_all: Vec<i64>,
+    active_raw: Vec<ActRaw>,
+    pair_gen: u32,
+    pair_all_gen: Vec<u32>,
+    pair_all_base: Vec<i64>,
+    chunk_bbox: [[i32; 4]; MAX_CHUNKS],
+    chunk_active: [bool; MAX_CHUNKS],
+    contribs: [i64; 64],
+}
+
+impl VerifyScratch {
+    fn new(nr: usize) -> Self {
+        Self {
+            s_inc: vec![i64::MAX; nr],
+            s_all: vec![i64::MAX; nr],
+            active_raw: Vec::with_capacity(nr),
+            pair_gen: 0,
+            pair_all_gen: vec![0u32; nr],
+            pair_all_base: vec![i64::MAX; nr],
+            chunk_bbox: [[0i32; 4]; MAX_CHUNKS],
+            chunk_active: [false; MAX_CHUNKS],
+            contribs: [0i64; 64],
+        }
+    }
 }
 
 fn init_mark_c1_c2_c4_raw(
     mi: usize,
     all_marks: &[[i64; 2]],
     g: &VerifierGeom,
-) -> (u128, Vec<Poly>) {
+) -> Result<(AngleMask, Vec<Poly>), String> {
     let k = g.k;
     let nr = 4 * k;
     let [mx, my] = all_marks[mi];
     let r = g.own_radius as i128;
     let close_dist = 2 * g.unit;
 
-    let mut live = 0u128;
+    let mut live = AngleMask::EMPTY;
     let mut polys = vec![Poly::EMPTY; k];
 
     for b in 0..k {
@@ -766,7 +1184,15 @@ fn init_mark_c1_c2_c4_raw(
         if x0 > x1 || y0 > y1 {
             continue;
         }
-        let mut p = Poly::from_box(x0 as i32, x1 as i32, y0 as i32, y1 as i32);
+        let ix0 = i32::try_from(x0)
+            .map_err(|_| format!("mark {mi} bin {b} x0 ({x0}) overflows i32"))?;
+        let ix1 = i32::try_from(x1)
+            .map_err(|_| format!("mark {mi} bin {b} x1 ({x1}) overflows i32"))?;
+        let iy0 = i32::try_from(y0)
+            .map_err(|_| format!("mark {mi} bin {b} y0 ({y0}) overflows i32"))?;
+        let iy1 = i32::try_from(y1)
+            .map_err(|_| format!("mark {mi} bin {b} y1 ({y1}) overflows i32"))?;
+        let mut p = Poly::from_box(ix0, ix1, iy0, iy1);
         if p.is_empty() {
             continue;
         }
@@ -843,15 +1269,19 @@ fn init_mark_c1_c2_c4_raw(
         }
 
         if !p.is_empty() {
-            live |= 1u128 << b;
+            live.set(b);
             polys[b] = p;
         }
     }
 
-    (live, polys)
+    Ok((live, polys))
 }
 
-fn canonical_lines_independent(coords: &[[i64; 2]], unit: i64, half_board: i64) -> (Vec<i64>, Vec<i64>) {
+fn canonical_lines_independent(
+    coords: &[[i64; 2]],
+    unit: i64,
+    half_board: i64,
+) -> (Vec<i64>, Vec<i64>) {
     let build = |is_x: bool| {
         let mut vals: Vec<i64> = coords
             .iter()
@@ -877,27 +1307,48 @@ fn canonical_lines_independent(coords: &[[i64; 2]], unit: i64, half_board: i64) 
     (build(false), build(true))
 }
 
-fn chord_sum_on_line(
+#[inline]
+fn square_chord_lb_exact(
     state: &VerifierState,
     coords: &[[i64; 2]],
     g: &VerifierGeom,
+    s: usize,
     is_vertical: bool,
     c: i64,
-) -> (i64, Vec<i64>) {
-    let nc = coords.len();
-    let mut contribs = vec![0i64; nc];
-    let mut total = 0i64;
-    for s in 0..nc {
-        let m_coord = if is_vertical { coords[s][0] } else { coords[s][1] };
-        let mut m = state.live[s];
-        if m == 0 {
-            return (i64::MAX / 2, contribs);
+) -> i64 {
+    let m = state.live[s];
+    if m.is_empty() {
+        return i64::MAX / 64;
+    }
+    let m_coord = if is_vertical {
+        coords[s][0]
+    } else {
+        coords[s][1]
+    };
+    if (m_coord - c).abs() > g.max_reach_plus_u {
+        return 0;
+    }
+    if (state.bbox_dirty & (1u64 << s)) == 0 {
+        let [bx0, bx1, by0, by1] = state.bboxes[s];
+        let (lo, hi) = if is_vertical {
+            (m_coord + bx0 as i64, m_coord + bx1 as i64)
+        } else {
+            (m_coord + by0 as i64, m_coord + by1 as i64)
+        };
+        if lo >= c + g.max_xout || hi <= c - g.max_xout {
+            return 0;
         }
-        let mut min_lb = i64::MAX;
-        while m != 0 {
-            let b = m.trailing_zeros() as usize;
-            m &= m - 1;
-            let (x0, x1, y0, y1) = state.polys[s][b].bbox();
+    }
+    let base = s * state.k;
+    let mut min_lb = i64::MAX;
+    let ws = m.words64();
+    for wi in 0..state.n_words {
+        let mut bits = ws[wi];
+        let base_b = wi << 6;
+        while bits != 0 {
+            let b = base_b + bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let (x0, x1, y0, y1) = state.polys[base + b].bbox();
             let (lo, hi) = if is_vertical {
                 (m_coord + x0 as i64, m_coord + x1 as i64)
             } else {
@@ -908,469 +1359,956 @@ fn chord_sum_on_line(
             if lb < min_lb {
                 min_lb = lb;
                 if min_lb == 0 {
-                    break;
+                    return 0;
                 }
             }
         }
-        contribs[s] = min_lb;
-        total += min_lb;
     }
-    (total, contribs)
+    min_lb
 }
 
-/// Strict raw-ray exact propagation (ZERO shortcut envelopes, checks ALL raw antipodal rays).
-fn propagate_strict_raw(
+fn chord_sum_on_line_mask(
+    state: &VerifierState,
+    coords: &[[i64; 2]],
+    g: &VerifierGeom,
+    is_vertical: bool,
+    c: i64,
+    near_mask: u64,
+    contribs: &mut [i64; 64],
+) -> i64 {
+    let mut total = 0i64;
+    let mut sm = near_mask;
+    while sm != 0 {
+        let s = sm.trailing_zeros() as usize;
+        sm &= sm - 1;
+        if state.live[s].is_empty() {
+            return i64::MAX / 2;
+        }
+        let lb = square_chord_lb_exact(state, coords, g, s, is_vertical, c);
+        contribs[s] = lb;
+        total += lb;
+    }
+    total
+}
+
+fn chord_sum_on_line_full(
+    state: &VerifierState,
+    coords: &[[i64; 2]],
+    g: &VerifierGeom,
+    is_vertical: bool,
+    c: i64,
+) -> i64 {
+    let mut total = 0i64;
+    for s in 0..coords.len() {
+        if state.live[s].is_empty() {
+            return i64::MAX / 2;
+        }
+        total += square_chord_lb_exact(state, coords, g, s, is_vertical, c);
+    }
+    total
+}
+
+/// Build exact `s_inc` (antipodal 0..2K) and exact chunk bboxes for sender `s1` into `sc`.
+#[inline]
+fn build_sender_raw(
+    state: &VerifierState,
+    s1: usize,
+    g: &VerifierGeom,
+    sc: &mut VerifyScratch,
+    prof: bool,
+) {
+    let k = g.k;
+    let half_nr = 2 * k;
+    let n_words = g.n_words;
+    let n_chunks = g.n_chunks;
+    let l1 = state.live[s1];
+    let base1 = s1 * k;
+
+    let t_sinc = if prof { Some(Instant::now()) } else { None };
+    for j in 0..half_nr {
+        let j_mod = j % k;
+        let j_opp = j + half_nr;
+        let b_a = j_mod;
+        let b_b = if b_a == 0 { k - 1 } else { b_a - 1 };
+        let rx = g.ray_x[j];
+        let ry = g.ray_y[j];
+        let mut best1 = i64::MAX;
+        let mut best2 = i64::MAX;
+        if l1.contains(b_a) {
+            let (mn, mx) = state.polys[base1 + b_a].min_max_proj_i64(rx, ry);
+            let w = g.hw_quad_flat[b_a * k + j_mod];
+            let v1 = mn + w;
+            let v2 = -mx + w;
+            if v1 < best1 {
+                best1 = v1;
+            }
+            if v2 < best2 {
+                best2 = v2;
+            }
+        }
+        if l1.contains(b_b) {
+            let (mn, mx) = state.polys[base1 + b_b].min_max_proj_i64(rx, ry);
+            let w = g.hw_quad_flat[b_b * k + j_mod];
+            let v1 = mn + w;
+            let v2 = -mx + w;
+            if v1 < best1 {
+                best1 = v1;
+            }
+            if v2 < best2 {
+                best2 = v2;
+            }
+        }
+        sc.s_inc[j] = best1;
+        sc.s_inc[j_opp] = best2;
+        sc.s_all[j] = i64::MAX;
+        sc.s_all[j_opp] = i64::MAX;
+    }
+    if let Some(t0) = t_sinc {
+        VP_SINC_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    }
+
+    for c in 0..n_chunks {
+        let cm = l1 & g.chunk_masks[c];
+        if cm.is_empty() {
+            sc.chunk_active[c] = false;
+            continue;
+        }
+        sc.chunk_active[c] = true;
+        let b0 = cm.first_bit().unwrap();
+        let (mut x0, mut x1, mut y0, mut y1) = state.polys[base1 + b0].bbox();
+        let ws = cm.words64();
+        for wi in 0..n_words {
+            let mut bits = ws[wi];
+            let base_b = wi << 6;
+            while bits != 0 {
+                let b = base_b + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let (bx0, bx1, by0, by1) = state.polys[base1 + b].bbox();
+                if bx0 < x0 { x0 = bx0; }
+                if bx1 > x1 { x1 = bx1; }
+                if by0 < y0 { y0 = by0; }
+                if by1 > y1 { y1 = by1; }
+            }
+        }
+        sc.chunk_bbox[c] = [x0, x1, y0, y1];
+    }
+}
+
+/// Exact raw-ray SAT clipping of receiver `s2` against already-built sender `s1` in `sc`.
+/// Returns `true` if `s2` became empty (contradiction!).
+#[allow(clippy::too_many_arguments)]
+fn receive_pair_raw(
     state: &mut VerifierState,
     coords: &[[i64; 2]],
-    neighbors: &[Vec<usize>],
-    h_lines: &[i64],
-    v_lines: &[i64],
     g: &VerifierGeom,
-    dirty_sq: Option<usize>,
-    min_drop: i64,
-    max_rounds: usize,
-) {
-    let nc = coords.len();
+    sc: &mut VerifyScratch,
+    s1: usize,
+    s1_box: (i32, i32, i32, i32),
+    s2: usize,
+    best_j: usize,
+    use_tol: bool,
+    prof: bool,
+) -> bool {
+    let l2 = state.live[s2];
+    if l2.is_empty() {
+        return true;
+    }
     let k = g.k;
     let nr = 4 * k;
-    let board_len = 2 * g.half_board;
-
-    let mut dirty = match dirty_sq {
-        Some(sq) => {
-            let mut d = vec![false; nc];
-            d[sq] = true;
-            d
-        }
-        None => vec![true; nc],
-    };
-    let mut s_inc = vec![i64::MAX; nr];
-    let mut s_all = vec![i64::MAX; nr];
-    let mut active_raw: Vec<(usize, i64, i64, i64)> = Vec::with_capacity(nr);
-    let mut chunk_bbox = [[0i32; 4]; 8];
-    let mut chunk_active = [false; 8];
+    let n_words = g.n_words;
     let n_chunks = g.n_chunks;
-
-    let compute_sq_bbox = |st: &VerifierState, s: usize| -> Option<(i32, i32, i32, i32)> {
-        let mut m = st.live[s];
-        if m == 0 {
-            return None;
-        }
-        let b0 = m.trailing_zeros() as usize;
-        m &= m - 1;
-        let (mut x0, mut x1, mut y0, mut y1) = st.polys[s][b0].bbox();
-        while m != 0 {
-            let b = m.trailing_zeros() as usize;
-            m &= m - 1;
-            let (bx0, bx1, by0, by1) = st.polys[s][b].bbox();
-            if bx0 < x0 { x0 = bx0; }
-            if bx1 > x1 { x1 = bx1; }
-            if by0 < y0 { y0 = by0; }
-            if by1 > y1 { y1 = by1; }
-        }
-        Some((x0, x1, y0, y1))
+    let l1 = state.live[s1];
+    let base1 = s1 * k;
+    let base2 = s2 * k;
+    let [mx1, my1] = coords[s1];
+    let [mx2, my2] = coords[s2];
+    let (s1_x0, s1_x1, s1_y0, s1_y1) = s1_box;
+    let Some((s2_x0, s2_x1, s2_y0, s2_y1)) = state.get_bbox(s2) else {
+        return true;
     };
 
-    for round in 0..max_rounds {
-        let mut any_changed = false;
-        let mut next_dirty = vec![false; nc];
+    let touch_dist = 2 * g.max_xout;
+    // Explicit runtime overflow proof for Stage 1A/2 i64 dot products:
+    // |coord| <= 1e8 and |rx|, |ry| <= 1e8 => |vx*rx + vy*ry| <= 2e16 << i64::MAX (9.22e18).
+    const DOT_BOUND: i64 = 100_000_000;
+    let s2_max_abs = (s2_x0 as i64)
+        .abs()
+        .max((s2_x1 as i64).abs())
+        .max((s2_y0 as i64).abs())
+        .max((s2_y1 as i64).abs());
+    let mut ray_max_abs = 0i64;
+    if (mx1 + s1_x0 as i64) - (mx2 + s2_x1 as i64) >= touch_dist
+        || (mx2 + s2_x0 as i64) - (mx1 + s1_x1 as i64) >= touch_dist
+        || (my1 + s1_y0 as i64) - (my2 + s2_y1 as i64) >= touch_dist
+        || (my2 + s2_y0 as i64) - (my1 + s1_y1 as i64) >= touch_dist
+    {
+        if prof {
+            VP_PAIRS.fetch_add(1, Ordering::Relaxed);
+            VP_PAIRS_SEP.fetch_add(1, Ordering::Relaxed);
+        }
+        return false;
+    }
+    let dmx = mx2 - mx1;
+    let dmy = my2 - my1;
 
-        // 1. Strict raw-ray pairwise SAT separation (ALL 0..4K raw rays, ZERO envelope shortcuts).
-        for step in 0..nc {
-            let s1 = if round % 2 == 0 { step } else { nc - 1 - step };
-            if !dirty[s1] || state.live[s1] == 0 {
-                continue;
+    let t_filt = if prof { Some(Instant::now()) } else { None };
+    sc.active_raw.clear();
+    let mut pair_sep = false;
+    for &off in &g.dyadic_offsets {
+        let mut j = best_j + off;
+        if j >= nr {
+            j -= nr;
+        }
+        let si = sc.s_inc[j];
+        if si == i64::MAX {
+            continue;
+        }
+        let j_mod = j % k;
+        let rx = g.ray_x[j];
+        let ry = g.ray_y[j];
+        let base = si - (dmx * rx + dmy * ry);
+        let tol = if use_tol { (rx.abs() + ry.abs()) << 1 } else { 0 };
+        let base_tol = base - tol;
+        let min_p2 = (if rx >= 0 { s2_x0 } else { s2_x1 } as i64) * rx
+            + (if ry >= 0 { s2_y0 } else { s2_y1 } as i64) * ry;
+        if min_p2 >= g.max_hw_quad[j_mod] + base_tol {
+            pair_sep = true;
+            break;
+        }
+        let max_p2 = (if rx >= 0 { s2_x1 } else { s2_x0 } as i64) * rx
+            + (if ry >= 0 { s2_y1 } else { s2_y0 } as i64) * ry;
+        if max_p2 >= g.min_hw_quad[j_mod] + base_tol {
+            ray_max_abs = ray_max_abs.max(rx.abs()).max(ry.abs());
+            sc.active_raw.push(ActRaw {
+                j_mod: u32::try_from(j_mod).expect("j_mod exceeds u32"),
+                tol: u32::try_from(tol).expect("tol exceeds u32"),
+                rx,
+                ry,
+                base_tol,
+            });
+        }
+    }
+    assert!(
+        s2_max_abs <= DOT_BOUND && ray_max_abs <= DOT_BOUND,
+        "coordinate/ray magnitude exceeds safe i64 dot-product bound"
+    );
+    if let Some(t0) = t_filt {
+        VP_FILTER_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        VP_PAIRS.fetch_add(1, Ordering::Relaxed);
+        if pair_sep {
+            VP_PAIRS_SEP.fetch_add(1, Ordering::Relaxed);
+        } else {
+            VP_ACT_RAW_SUM.fetch_add(sc.active_raw.len() as u64, Ordering::Relaxed);
+        }
+    }
+    if pair_sep {
+        return false;
+    }
+
+    sc.pair_gen = sc.pair_gen.wrapping_add(1);
+    if sc.pair_gen == 0 {
+        sc.pair_all_gen.fill(0);
+        sc.pair_gen = 1;
+    }
+
+    let mut last_sep_ri: usize = usize::MAX;
+    let ws2 = l2.words64();
+    for wi2 in 0..n_words {
+        let mut bits2 = ws2[wi2];
+        let base_b2 = wi2 << 6;
+        while bits2 != 0 {
+            let b2 = base_b2 + bits2.trailing_zeros() as usize;
+            bits2 &= bits2 - 1;
+            let poly2 = state.polys[base2 + b2];
+            let nv = poly2.len as usize;
+            let all_mask: u8 = ((1u16 << nv) - 1) as u8;
+            let hw_b2 = &g.hw_quad_flat[b2 * k..(b2 + 1) * k];
+
+            let mut vx = [poly2.verts[0][0] as i64; 8];
+            let mut vy = [poly2.verts[0][1] as i64; 8];
+            for i in 1..nv {
+                vx[i] = poly2.verts[i][0] as i64;
+                vy[i] = poly2.verts[i][1] as i64;
             }
-            let l1 = state.live[s1];
-            let [mx1, my1] = coords[s1];
-            let Some((s1_x0, s1_x1, s1_y0, s1_y1)) = compute_sq_bbox(state, s1) else {
-                continue;
-            };
 
-            for j in 0..nr {
-                let b_a = j % k;
-                let b_b = (b_a + k - 1) % k;
-                let mut best = i64::MAX;
-                if (l1 & (1u128 << b_a)) != 0 {
-                    let v = state.polys[s1][b_a].min_proj_i64(g.ray_x[j], g.ray_y[j])
-                        + g.half_width[b_a][j];
-                    if v < best {
-                        best = v;
-                    }
-                }
-                if (l1 & (1u128 << b_b)) != 0 {
-                    let v = state.polys[s1][b_b].min_proj_i64(g.ray_x[j], g.ray_y[j])
-                        + g.half_width[b_b][j];
-                    if v < best {
-                        best = v;
-                    }
-                }
-                s_inc[j] = best;
-                s_all[j] = i64::MAX;
-            }
-
-            // Exact per-chunk bboxes for exact chunk-pruned s_all[j] (zero approximation!).
-            for c in 0..n_chunks {
-                let mut cm = l1 & g.chunk_masks[c];
-                if cm == 0 {
-                    chunk_active[c] = false;
-                    continue;
-                }
-                chunk_active[c] = true;
-                let b0 = cm.trailing_zeros() as usize;
-                cm &= cm - 1;
-                let (mut x0, mut x1, mut y0, mut y1) = state.polys[s1][b0].bbox();
-                while cm != 0 {
-                    let b = cm.trailing_zeros() as usize;
-                    cm &= cm - 1;
-                    let (bx0, bx1, by0, by1) = state.polys[s1][b].bbox();
-                    if bx0 < x0 { x0 = bx0; }
-                    if bx1 > x1 { x1 = bx1; }
-                    if by0 < y0 { y0 = by0; }
-                    if by1 > y1 { y1 = by1; }
-                }
-                chunk_bbox[c] = [x0, x1, y0, y1];
-            }
-
-            for &s2 in &neighbors[s1] {
-                let l2 = state.live[s2];
-                if l2 == 0 {
-                    continue;
-                }
-                let [mx2, my2] = coords[s2];
-                let dmx = mx2 - mx1;
-                let dmy = my2 - my1;
-                let Some((s2_x0, s2_x1, s2_y0, s2_y1)) = compute_sq_bbox(state, s2) else {
-                    continue;
-                };
-
-                // Exact raw-ray pre-filter over ALL 0..4K raw rays (zero shortcuts: only skips a ray
-                // when proven mathematically unable to cover any point of s2's bbox, or skips the pair
-                // when a single raw ray covers all of s2's bbox!).
-                active_raw.clear();
-                let mut pair_sep = false;
-                for j in 0..nr {
-                    let si = s_inc[j];
-                    if si == i64::MAX {
-                        continue;
-                    }
-                    let rx = g.ray_x[j];
-                    let ry = g.ray_y[j];
-                    let base = si - (dmx * rx + dmy * ry);
-                    let min_p2 = (if rx >= 0 { s2_x0 } else { s2_x1 } as i64) * rx
-                        + (if ry >= 0 { s2_y0 } else { s2_y1 } as i64) * ry;
-                    if min_p2 >= g.max_half_width[j] + base {
-                        pair_sep = true;
+            let t_1a = if prof { Some(Instant::now()) } else { None };
+            let mut rays_1a = 0u64;
+            if last_sep_ri < sc.active_raw.len() {
+                rays_1a = 1;
+                let ar = sc.active_raw[last_sep_ri];
+                let thresh_tol = hw_b2[ar.j_mod as usize] + ar.base_tol;
+                let mut all_ok = true;
+                for vi in 0..nv {
+                    if vx[vi] * ar.rx + vy[vi] * ar.ry < thresh_tol {
+                        all_ok = false;
                         break;
                     }
-                    let max_p2 = (if rx >= 0 { s2_x1 } else { s2_x0 } as i64) * rx
-                        + (if ry >= 0 { s2_y1 } else { s2_y0 } as i64) * ry;
-                    if max_p2 >= g.min_half_width[j] + base {
-                        active_raw.push((j, rx, ry, base));
-                    }
                 }
-                if pair_sep {
+                if all_ok {
+                    if let Some(t0) = t_1a {
+                        VP_1A_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                        VP_BINS.fetch_add(1, Ordering::Relaxed);
+                        VP_1A_RAYS.fetch_add(1, Ordering::Relaxed);
+                        VP_1A_OK.fetch_add(1, Ordering::Relaxed);
+                    }
                     continue;
                 }
+            }
 
-                let mut m2 = l2;
-                while m2 != 0 {
-                    let b2 = m2.trailing_zeros() as usize;
-                    m2 &= m2 - 1;
-                    let poly2 = state.polys[s2][b2];
-                    let nv = poly2.len as usize;
-                    let all_mask: u8 = ((1u16 << nv) - 1) as u8;
-                    let hw_b2 = &g.half_width[b2];
-
-                    let mut vx = [0i64; 8];
-                    let mut vy = [0i64; 8];
-                    for i in 0..nv {
-                        vx[i] = poly2.verts[i][0] as i64;
-                        vy[i] = poly2.verts[i][1] as i64;
-                    }
-
-                    // Stage 1A: check ALL active raw rays via s_inc[j] (ZERO shortcuts!).
-                    let mut ray_cov = [0u8; 512];
-                    let mut cov_all = 0u8;
-                    for (ri, &(j, rx, ry, base)) in active_raw.iter().enumerate() {
-                        let thresh = hw_b2[j] + base;
-                        let mut cm = 0u8;
-                        for vi in 0..nv {
-                            if vx[vi] * rx + vy[vi] * ry >= thresh {
-                                cm |= 1u8 << vi;
-                            }
-                        }
-                        ray_cov[ri] = cm;
+            let mut cov_all = 0u8;
+            let mut hit_ri = [0u16; MAX_RAYS];
+            let mut hit_cm = [0u8; MAX_RAYS];
+            let mut n_hit = 0usize;
+            if nv <= 4 {
+                let (vx0, vx1, vx2, vx3) = (vx[0], vx[1], vx[2], vx[3]);
+                let (vy0, vy1, vy2, vy3) = (vy[0], vy[1], vy[2], vy[3]);
+                for (ri, ar) in sc.active_raw.iter().enumerate() {
+                    rays_1a += 1;
+                    let thresh_tol = hw_b2[ar.j_mod as usize].wrapping_add(ar.base_tol);
+                    let (rx, ry) = (ar.rx, ar.ry);
+                    let cm = (((vx0.wrapping_mul(rx).wrapping_add(vy0.wrapping_mul(ry)) >= thresh_tol) as u8)
+                        | (((vx1.wrapping_mul(rx).wrapping_add(vy1.wrapping_mul(ry)) >= thresh_tol) as u8) << 1)
+                        | (((vx2.wrapping_mul(rx).wrapping_add(vy2.wrapping_mul(ry)) >= thresh_tol) as u8) << 2)
+                        | (((vx3.wrapping_mul(rx).wrapping_add(vy3.wrapping_mul(ry)) >= thresh_tol) as u8) << 3))
+                        & all_mask;
+                    if cm != 0 {
+                        hit_ri[n_hit] = ri as u16;
+                        hit_cm[n_hit] = cm;
+                        n_hit += 1;
                         cov_all |= cm;
                         if cov_all == all_mask {
+                            if cm == all_mask {
+                                last_sep_ri = ri;
+                            }
                             break;
                         }
                     }
-                    if cov_all == all_mask {
+                }
+            } else {
+                let (bx0, bx1, by0, by1) = poly2.bbox();
+                let (bx0, bx1, by0, by1) = (bx0 as i64, bx1 as i64, by0 as i64, by1 as i64);
+                let (vx0, vx1, vx2, vx3) = (vx[0], vx[1], vx[2], vx[3]);
+                let (vx4, vx5, vx6, vx7) = (vx[4], vx[5], vx[6], vx[7]);
+                let (vy0, vy1, vy2, vy3) = (vy[0], vy[1], vy[2], vy[3]);
+                let (vy4, vy5, vy6, vy7) = (vy[4], vy[5], vy[6], vy[7]);
+                for (ri, ar) in sc.active_raw.iter().enumerate() {
+                    rays_1a += 1;
+                    let thresh_tol = hw_b2[ar.j_mod as usize].wrapping_add(ar.base_tol);
+                    let (rx, ry) = (ar.rx, ar.ry);
+                    let x0 = rx.wrapping_mul(bx0);
+                    let x1 = rx.wrapping_mul(bx1);
+                    let y0 = ry.wrapping_mul(by0);
+                    let y1 = ry.wrapping_mul(by1);
+                    if x0.max(x1).wrapping_add(y0.max(y1)) < thresh_tol {
                         continue;
                     }
-                    let mut uncovered: u8 = all_mask & !cov_all;
-
-                    // Stage 1B: check the 8 raw rays incident to b2 via exact chunk-pruned s_all[j].
-                    let inc2 = g.incident_rays(b2);
-                    let mut inc2_thresh = [i64::MAX; 8];
-                    for (idx, &j) in inc2.iter().enumerate() {
-                        let rx = g.ray_x[j];
-                        let ry = g.ray_y[j];
-                        let dm_dot = dmx * rx + dmy * ry;
-                        let w2 = hw_b2[j];
-                        let max_p2 = (if rx >= 0 { s2_x1 } else { s2_x0 } as i64) * rx
-                            + (if ry >= 0 { s2_y1 } else { s2_y0 } as i64) * ry;
-                        let min_p1 = (if rx >= 0 { s1_x0 } else { s1_x1 } as i64) * rx
-                            + (if ry >= 0 { s1_y0 } else { s1_y1 } as i64) * ry;
-                        if dm_dot + max_p2 - min_p1 < w2 + g.min_half_width[j] {
-                            continue;
+                    if x0.min(x1).wrapping_add(y0.min(y1)) >= thresh_tol {
+                        last_sep_ri = ri;
+                        cov_all = all_mask;
+                        break;
+                    }
+                    let cm = (((vx0.wrapping_mul(rx).wrapping_add(vy0.wrapping_mul(ry)) >= thresh_tol) as u8)
+                        | (((vx1.wrapping_mul(rx).wrapping_add(vy1.wrapping_mul(ry)) >= thresh_tol) as u8) << 1)
+                        | (((vx2.wrapping_mul(rx).wrapping_add(vy2.wrapping_mul(ry)) >= thresh_tol) as u8) << 2)
+                        | (((vx3.wrapping_mul(rx).wrapping_add(vy3.wrapping_mul(ry)) >= thresh_tol) as u8) << 3)
+                        | (((vx4.wrapping_mul(rx).wrapping_add(vy4.wrapping_mul(ry)) >= thresh_tol) as u8) << 4)
+                        | (((vx5.wrapping_mul(rx).wrapping_add(vy5.wrapping_mul(ry)) >= thresh_tol) as u8) << 5)
+                        | (((vx6.wrapping_mul(rx).wrapping_add(vy6.wrapping_mul(ry)) >= thresh_tol) as u8) << 6)
+                        | (((vx7.wrapping_mul(rx).wrapping_add(vy7.wrapping_mul(ry)) >= thresh_tol) as u8) << 7))
+                        & all_mask;
+                    if cm != 0 {
+                        hit_ri[n_hit] = ri as u16;
+                        hit_cm[n_hit] = cm;
+                        n_hit += 1;
+                        cov_all |= cm;
+                        if cov_all == all_mask {
+                            if cm == all_mask {
+                                last_sep_ri = ri;
+                            }
+                            break;
                         }
-                        let mut sa = s_all[j];
+                    }
+                }
+            }
+            if let Some(t0) = t_1a {
+                VP_1A_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                VP_BINS.fetch_add(1, Ordering::Relaxed);
+                VP_1A_RAYS.fetch_add(rays_1a, Ordering::Relaxed);
+                if cov_all == all_mask {
+                    VP_1A_OK.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            if cov_all == all_mask {
+                continue;
+            }
+            let mut uncovered: u8 = all_mask & !cov_all;
+
+            let t_1b = if prof { Some(Instant::now()) } else { None };
+            let inc2 = g.incident_rays(b2);
+            let mut inc2_thresh = [i64::MAX; 8];
+            for (idx, &j) in inc2.iter().enumerate() {
+                let j_mod = j % k;
+                let base = if sc.pair_all_gen[j] == sc.pair_gen {
+                    sc.pair_all_base[j]
+                } else {
+                    sc.pair_all_gen[j] = sc.pair_gen;
+                    let rx = g.ray_x[j];
+                    let ry = g.ray_y[j];
+                    let dm_dot = dmx * rx + dmy * ry;
+                    let max_p2 = (if rx >= 0 { s2_x1 } else { s2_x0 } as i64) * rx
+                        + (if ry >= 0 { s2_y1 } else { s2_y0 } as i64) * ry;
+                    let min_p1 = (if rx >= 0 { s1_x0 } else { s1_x1 } as i64) * rx
+                        + (if ry >= 0 { s1_y0 } else { s1_y1 } as i64) * ry;
+                    let bval = if dm_dot + max_p2 - min_p1 < 2 * g.min_hw_quad[j_mod] {
+                        i64::MAX
+                    } else {
+                        let mut sa = sc.s_all[j];
                         if sa == i64::MAX {
-                            let mut best = s_inc[j];
+                            let mut best = sc.s_inc[j];
                             for c in 0..n_chunks {
-                                if !chunk_active[c] {
+                                if !sc.chunk_active[c] {
                                     continue;
                                 }
-                                let [cx0, cx1, cy0, cy1] = chunk_bbox[c];
+                                let [cx0, cx1, cy0, cy1] = sc.chunk_bbox[c];
                                 let mp = (if rx >= 0 { cx0 } else { cx1 } as i64) * rx
                                     + (if ry >= 0 { cy0 } else { cy1 } as i64) * ry;
-                                if mp + g.chunk_min_w[c][j] >= best {
+                                if mp + g.chunk_min_w_quad[c][j_mod] >= best {
                                     continue;
                                 }
-                                let mut cm = l1 & g.chunk_masks[c];
-                                while cm != 0 {
-                                    let b1 = cm.trailing_zeros() as usize;
-                                    cm &= cm - 1;
-                                    let v = state.polys[s1][b1].min_proj_i64(rx, ry)
-                                        + g.half_width[b1][j];
-                                    if v < best {
-                                        best = v;
+                                let cm = l1 & g.chunk_masks[c];
+                                let cws = cm.words64();
+                                for wi in 0..n_words {
+                                    let mut cbits = cws[wi];
+                                    let cb = wi << 6;
+                                    while cbits != 0 {
+                                        let b1 = cb + cbits.trailing_zeros() as usize;
+                                        cbits &= cbits - 1;
+                                        let v = state.polys[base1 + b1].min_proj_i64(rx, ry)
+                                            + g.hw_quad_flat[b1 * k + j_mod];
+                                        if v < best {
+                                            best = v;
+                                        }
                                     }
                                 }
                             }
                             sa = best;
-                            s_all[j] = sa;
+                            sc.s_all[j] = sa;
                         }
-                        if sa >= s_inc[j] {
+                        if sa >= sc.s_inc[j] {
+                            i64::MAX
+                        } else {
+                            let b = sa - dm_dot;
+                            if max_p2 >= g.min_hw_quad[j_mod] + b {
+                                b
+                            } else {
+                                i64::MAX
+                            }
+                        }
+                    };
+                    sc.pair_all_base[j] = bval;
+                    bval
+                };
+                if base == i64::MAX {
+                    continue;
+                }
+                let rx = g.ray_x[j];
+                let ry = g.ray_y[j];
+                let thresh = hw_b2[j_mod] + base;
+                let tol = if use_tol { (rx.abs() + ry.abs()) << 1 } else { 0 };
+                let thresh_tol = thresh - tol;
+                inc2_thresh[idx] = thresh;
+                let mut u = uncovered;
+                while u != 0 {
+                    let vi = u.trailing_zeros() as usize;
+                    u &= u - 1;
+                    if vx[vi] * rx + vy[vi] * ry >= thresh_tol {
+                        uncovered &= !(1u8 << vi);
+                    }
+                }
+                if uncovered == 0 {
+                    break;
+                }
+            }
+            if let Some(t0) = t_1b {
+                VP_1B_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                if uncovered == 0 {
+                    VP_1B_OK.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            if uncovered == 0 {
+                continue;
+            }
+            let t_s2 = if prof { Some(Instant::now()) } else { None };
+            if prof {
+                VP_STAGE2.fetch_add(1, Ordering::Relaxed);
+            }
+
+            let covered_mask = all_mask & !uncovered;
+            if covered_mask == 0 {
+                if prof {
+                    VP_S2_DEAD.fetch_add(1, Ordering::Relaxed);
+                }
+                state.live[s2].clear(b2);
+                state.polys[base2 + b2] = Poly::EMPTY;
+                state.bbox_dirty |= 1u64 << s2;
+                state.news[s2] = state.news[s2].saturating_add(g.unit);
+                state.lines_dirty |= 1u64 << s2;
+                if state.live[s2].is_empty() {
+                    return true;
+                }
+                continue;
+            }
+
+            let mut trans_edges = [(0usize, 0usize); 8];
+            let mut edx = [0i64; 8];
+            let mut edy = [0i64; 8];
+            let mut n_trans = 0usize;
+            let mut trans_in_mask = 0u8;
+            if nv >= 2 {
+                for i in 0..nv {
+                    let j_v = (i + 1) % nv;
+                    let ci = (covered_mask & (1u8 << i)) != 0;
+                    let cj = (covered_mask & (1u8 << j_v)) != 0;
+                    if ci && !cj {
+                        trans_edges[n_trans] = (i, j_v);
+                        edx[n_trans] = vx[i] - vx[j_v];
+                        edy[n_trans] = vy[i] - vy[j_v];
+                        trans_in_mask |= 1u8 << i;
+                        n_trans += 1;
+                    } else if cj && !ci {
+                        trans_edges[n_trans] = (j_v, i);
+                        edx[n_trans] = vx[j_v] - vx[i];
+                        edy[n_trans] = vy[j_v] - vy[i];
+                        trans_in_mask |= 1u8 << j_v;
+                        n_trans += 1;
+                    }
+                }
+            }
+            let mut best_num = [0i64; 8];
+            let mut best_den = [1i64; 8];
+            if n_trans > 0 {
+                for hi in 0..n_hit {
+                    let cm = hit_cm[hi];
+                    if (cm & trans_in_mask) == 0 {
+                        continue;
+                    }
+                    let ar = sc.active_raw[hit_ri[hi] as usize];
+                    let thresh = hw_b2[ar.j_mod as usize]
+                        .wrapping_add(ar.base_tol)
+                        .wrapping_add(ar.tol as i64);
+                    let (rx, ry) = (ar.rx, ar.ry);
+                    for ti in 0..n_trans {
+                        let (vi, _vj) = trans_edges[ti];
+                        if (cm & (1u8 << vi)) == 0 {
                             continue;
                         }
-                        let thresh = w2 + sa - dm_dot;
-                        inc2_thresh[idx] = thresh;
-                        let mut u = uncovered;
-                        while u != 0 {
-                            let vi = u.trailing_zeros() as usize;
-                            u &= u - 1;
-                            if vx[vi] * rx + vy[vi] * ry >= thresh {
-                                uncovered &= !(1u8 << vi);
+                        let v_in = vx[vi]
+                            .wrapping_mul(rx)
+                            .wrapping_add(vy[vi].wrapping_mul(ry))
+                            .wrapping_sub(thresh);
+                        if v_in > 0 {
+                            let den = edx[ti]
+                                .wrapping_mul(rx)
+                                .wrapping_add(edy[ti].wrapping_mul(ry));
+                            if (v_in as u128).wrapping_mul(best_den[ti] as u128)
+                                > (best_num[ti] as u128).wrapping_mul(den as u128)
+                            {
+                                best_num[ti] = v_in;
+                                best_den[ti] = den;
                             }
                         }
-                        if uncovered == 0 {
-                            break;
-                        }
                     }
-                    if uncovered == 0 {
+                }
+                for (idx, &j) in inc2.iter().enumerate() {
+                    let thresh = inc2_thresh[idx];
+                    if thresh == i64::MAX {
                         continue;
                     }
-
-                    let covered_mask = all_mask & !uncovered;
-                    if covered_mask == 0 {
-                        state.live[s2] &= !(1u128 << b2);
-                        state.polys[s2][b2] = Poly::EMPTY;
-                        any_changed = true;
-                        next_dirty[s2] = true;
-                        if state.live[s2] == 0 {
-                            return;
+                    let rx = g.ray_x[j];
+                    let ry = g.ray_y[j];
+                    for ti in 0..n_trans {
+                        let (vi, _vj) = trans_edges[ti];
+                        let v_in = vx[vi] * rx + vy[vi] * ry - thresh;
+                        if v_in > 0 {
+                            let den = edx[ti] * rx + edy[ti] * ry;
+                            if (v_in as u128).wrapping_mul(best_den[ti] as u128)
+                                > (best_num[ti] as u128).wrapping_mul(den as u128)
+                            {
+                                best_num[ti] = v_in;
+                                best_den[ti] = den;
+                            }
                         }
+                    }
+                }
+                let mut reemitted = covered_mask;
+                for ti in 0..n_trans {
+                    if best_num[ti] > 0 {
+                        let den = best_den[ti];
+                        let rem = den - best_num[ti];
+                        let (vi, vj) = trans_edges[ti];
+                        let md = (vx[vj] - vx[vi]).abs().max((vy[vj] - vy[vi]).abs());
+                        if (rem as u128).wrapping_mul(md as u128) < (den as u128) {
+                            reemitted |= 1u8 << vj;
+                        }
+                    } else {
+                        best_den[ti] = 0;
+                    }
+                }
+                if reemitted == all_mask {
+                    if prof {
+                        VP_S2_REEMIT.fetch_add(1, Ordering::Relaxed);
+                    }
+                    continue;
+                }
+            }
+
+            let next = poly2.finish_from_transitions(
+                covered_mask,
+                &trans_edges[..n_trans],
+                &best_num[..n_trans],
+                &best_den[..n_trans],
+            );
+            if let Some(t0) = t_s2 {
+                VP_2_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            }
+            if next.is_empty() {
+                if prof {
+                    VP_S2_DEAD.fetch_add(1, Ordering::Relaxed);
+                }
+                state.live[s2].clear(b2);
+                state.polys[base2 + b2] = Poly::EMPTY;
+                state.bbox_dirty |= 1u64 << s2;
+                state.news[s2] = state.news[s2].saturating_add(g.unit);
+                state.lines_dirty |= 1u64 << s2;
+                if state.live[s2].is_empty() {
+                    return true;
+                }
+            } else if next != poly2 {
+                if prof {
+                    VP_S2_CHANGED.fetch_add(1, Ordering::Relaxed);
+                }
+                let drop = poly2.bbox_perim() - next.bbox_perim();
+                state.polys[base2 + b2] = next;
+                state.bbox_dirty |= 1u64 << s2;
+                if drop > 0 {
+                    state.news[s2] = state.news[s2].saturating_add(drop);
+                    state.lines_dirty |= 1u64 << s2;
+                }
+            } else if prof {
+                VP_S2_SAME.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    false
+}
+
+/// Strict raw-ray exact propagation using exact-integer priority-queue scheduling
+/// (ZERO floating-point decisions, ZERO shortcut envelopes: checks ALL `0..4K` raw antipodal rays).
+#[allow(clippy::too_many_arguments)]
+fn propagate_strict_raw(
+    state: &mut VerifierState,
+    coords: &[[i64; 2]],
+    neighbors: &[Vec<(usize, usize)>], // (local_s2, best_ray_idx)
+    h_lines: &[i64],
+    h_near: &[u64],
+    v_lines: &[i64],
+    v_near: &[u64],
+    g: &VerifierGeom,
+    sc: &mut VerifyScratch,
+    dirty_sq: Option<usize>,
+    reset_all: bool,
+    min_avg_drop: i64,
+    max_steps: usize,
+    use_tol: bool,
+) {
+    let nc = coords.len();
+    let k = g.k;
+    let nr = 4 * k;
+    let n_words = g.n_words;
+    let board_len = 2 * g.half_board;
+    let all_sq_mask: u64 = if nc >= 64 { u64::MAX } else { (1u64 << nc) - 1 };
+    let prof = prof_enabled();
+    if prof {
+        VP_CALLS.fetch_add(1, Ordering::Relaxed);
+        if !use_tol {
+            VP_POLISH.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    for s in 0..nc {
+        if state.live[s].is_empty() {
+            return;
+        }
+    }
+    let init_news = g.unit.saturating_mul(k as i64).max(1_000_000_000);
+    if reset_all {
+        for s in 0..nc {
+            state.news[s] = init_news;
+        }
+        state.lines_dirty = all_sq_mask;
+    } else if let Some(sq) = dirty_sq {
+        // Pull non-apart neighbors into freshly-split `sq` first without wiping other squares' news!
+        let touch_dist = 2 * g.max_xout;
+        let [mx_sq, my_sq] = coords[sq];
+        let Some((sq_x0, sq_x1, sq_y0, sq_y1)) = state.get_bbox(sq) else {
+            return;
+        };
+        let abs_sq_x0 = mx_sq + sq_x0 as i64;
+        let abs_sq_x1 = mx_sq + sq_x1 as i64;
+        let abs_sq_y0 = my_sq + sq_y0 as i64;
+        let abs_sq_y1 = my_sq + sq_y1 as i64;
+        for &(nbr, rev_best_j) in &neighbors[sq] {
+            let Some(nbr_box) = state.get_bbox(nbr) else {
+                return;
+            };
+            let [mx_n, my_n] = coords[nbr];
+            if (mx_n + nbr_box.0 as i64) - abs_sq_x1 >= touch_dist
+                || abs_sq_x0 - (mx_n + nbr_box.1 as i64) >= touch_dist
+                || (my_n + nbr_box.2 as i64) - abs_sq_y1 >= touch_dist
+                || abs_sq_y0 - (my_n + nbr_box.3 as i64) >= touch_dist
+            {
+                continue;
+            }
+            build_sender_raw(state, nbr, g, sc, prof);
+            let fwd_best_j = (rev_best_j + 2 * k) % nr;
+            if receive_pair_raw(
+                state,
+                coords,
+                g,
+                sc,
+                nbr,
+                nbr_box,
+                sq,
+                fwd_best_j,
+                use_tol,
+                prof,
+            ) {
+                return;
+            }
+        }
+        state.news[sq] = init_news;
+        state.lines_dirty |= 1u64 << sq;
+    }
+    let mut steps = 0usize;
+    let line_interval = nc.max(16);
+
+    loop {
+        // Pick square `s1` with highest exact integer priority `news[s] / (lc * (span + U/50))`
+        // among squares with average drop `news[s] >= min_avg_drop * lc` (100% pure integer, zero floats!).
+        let mut best_s1: Option<usize> = None;
+        let mut best_num: i128 = 0;
+        let mut best_den: i128 = 1;
+        let span_pad = (g.unit / 50).max(1) as i128;
+        for s in 0..nc {
+            let nw = state.news[s];
+            if nw <= 0 {
+                continue;
+            }
+            let lc = state.live[s].count_ones() as i64;
+            if lc == 0 {
+                return;
+            }
+            if nw < min_avg_drop.saturating_mul(lc) {
+                continue;
+            }
+            if (state.bbox_dirty & (1u64 << s)) != 0 {
+                state.refresh_bbox(s);
+            }
+            let [bx0, bx1, by0, by1] = state.bboxes[s];
+            let span = ((bx1 as i64 - bx0 as i64) + (by1 as i64 - by0 as i64)).max(0) as i128;
+            let num = nw as i128;
+            let den = (lc as i128) * (span + span_pad);
+            if best_s1.is_none() || num * best_den > best_num * den {
+                best_s1 = Some(s);
+                best_num = num;
+                best_den = den;
+            }
+        }
+
+        let run_lines_now =
+            best_s1.is_none() || steps >= max_steps || (steps > 0 && steps % line_interval == 0);
+        if run_lines_now && state.lines_dirty != 0 {
+            if state.bbox_dirty != 0 {
+                let mut bm = state.bbox_dirty;
+                while bm != 0 {
+                    let s = bm.trailing_zeros() as usize;
+                    bm &= bm - 1;
+                    state.refresh_bbox(s);
+                }
+            }
+            let t_lines = if prof { Some(Instant::now()) } else { None };
+            let mut line_changed = false;
+            let check_mask = state.lines_dirty;
+            state.lines_dirty = 0;
+            for &(is_vertical, lines, near_masks) in
+                &[(false, h_lines, h_near), (true, v_lines, v_near)]
+            {
+                for (li, &c) in lines.iter().enumerate() {
+                    let near = near_masks[li];
+                    if (near & check_mask) == 0 {
                         continue;
                     }
-
-                    // Stage 2: exact maximum crossing fraction on transition edges over ALL raw rays.
-                    let mut trans_edges = [(0usize, 0usize); 8];
-                    let mut n_trans = 0usize;
-                    let mut trans_in_mask = 0u8;
-                    if nv >= 2 {
-                        for i in 0..nv {
-                            let j_v = (i + 1) % nv;
-                            let ci = (covered_mask & (1u8 << i)) != 0;
-                            let cj = (covered_mask & (1u8 << j_v)) != 0;
-                            if ci && !cj {
-                                trans_edges[n_trans] = (i, j_v);
-                                trans_in_mask |= 1u8 << i;
-                                n_trans += 1;
-                            } else if cj && !ci {
-                                trans_edges[n_trans] = (j_v, i);
-                                trans_in_mask |= 1u8 << j_v;
-                                n_trans += 1;
-                            }
-                        }
-                    }
-                    let mut best_num = [0i64; 8];
-                    let mut best_den = [0i64; 8];
-                    if n_trans > 0 {
-                        for (ri, &(j, rx, ry, base)) in active_raw.iter().enumerate() {
-                            let cm = ray_cov[ri];
-                            if (cm & trans_in_mask) == 0 {
-                                continue;
-                            }
-                            let thresh = hw_b2[j] + base;
-                            for ti in 0..n_trans {
-                                let (vi, vj) = trans_edges[ti];
-                                if (cm & (1u8 << vi)) == 0 {
-                                    continue;
-                                }
-                                let v_in = vx[vi] * rx + vy[vi] * ry - thresh;
-                                if v_in > 0 {
-                                    let v_out = vx[vj] * rx + vy[vj] * ry - thresh;
-                                    let den = v_in - v_out;
-                                    if best_den[ti] == 0
-                                        || (v_in as i128) * (best_den[ti] as i128)
-                                            > (best_num[ti] as i128) * (den as i128)
-                                    {
-                                        best_num[ti] = v_in;
-                                        best_den[ti] = den;
-                                    }
-                                }
-                            }
-                        }
-                        for (idx, &j) in inc2.iter().enumerate() {
-                            let thresh = inc2_thresh[idx];
-                            if thresh == i64::MAX {
-                                continue;
-                            }
-                            let rx = g.ray_x[j];
-                            let ry = g.ray_y[j];
-                            for ti in 0..n_trans {
-                                let (vi, vj) = trans_edges[ti];
-                                let v_in = vx[vi] * rx + vy[vi] * ry - thresh;
-                                if v_in > 0 {
-                                    let v_out = vx[vj] * rx + vy[vj] * ry - thresh;
-                                    let den = v_in - v_out;
-                                    if best_den[ti] == 0
-                                        || (v_in as i128) * (best_den[ti] as i128)
-                                            > (best_num[ti] as i128) * (den as i128)
-                                    {
-                                        best_num[ti] = v_in;
-                                        best_den[ti] = den;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    let next = poly2.finish_from_transitions(
-                        covered_mask,
-                        &trans_edges[..n_trans],
-                        &best_num[..n_trans],
-                        &best_den[..n_trans],
+                    let total = chord_sum_on_line_mask(
+                        state,
+                        coords,
+                        g,
+                        is_vertical,
+                        c,
+                        near,
+                        &mut sc.contribs,
                     );
-                    if next.is_empty() {
-                        state.live[s2] &= !(1u128 << b2);
-                        state.polys[s2][b2] = Poly::EMPTY;
-                        any_changed = true;
-                        next_dirty[s2] = true;
-                        if state.live[s2] == 0 {
-                            return;
+                    if total > board_len {
+                        if let Some(t0) = t_lines {
+                            VP_LINES_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
                         }
-                    } else if next != poly2 {
-                        let old_p = poly2.bbox_perim();
-                        let new_p = next.bbox_perim();
-                        state.polys[s2][b2] = next;
-                        if old_p - new_p >= min_drop {
-                            any_changed = true;
-                            next_dirty[s2] = true;
-                        }
+                        return;
                     }
-                }
-            }
-        }
-
-        // 2. Canonical H & V forbidden-slab clipping.
-        for &(is_vertical, lines) in &[(false, h_lines), (true, v_lines)] {
-            for &c in lines {
-                let (total, contribs) = chord_sum_on_line(state, coords, g, is_vertical, c);
-                if total > board_len {
-                    return;
-                }
-                if total + 2 * g.unit > board_len {
-                    for s in 0..nc {
-                        let m_coord = if is_vertical { coords[s][0] } else { coords[s][1] };
-                        let slack = board_len - (total - contribs[s]);
-                        let mut m = state.live[s];
-                        while m != 0 {
-                            let b = m.trailing_zeros() as usize;
-                            m &= m - 1;
-                            let Some(df) = g.forbidden_slab_radius(b, slack) else {
-                                continue;
-                            };
-                            let poly = state.polys[s][b];
-                            let (x0, x1, y0, y1) = poly.bbox();
-                            let (lo, hi) = if is_vertical {
-                                (m_coord + x0 as i64, m_coord + x1 as i64)
+                    if total + 2 * g.unit > board_len {
+                        let mut sm = near;
+                        while sm != 0 {
+                            let s = sm.trailing_zeros() as usize;
+                            sm &= sm - 1;
+                            let m_coord = if is_vertical {
+                                coords[s][0]
                             } else {
-                                (m_coord + y0 as i64, m_coord + y1 as i64)
+                                coords[s][1]
                             };
-                            let left_dead = lo >= c - df;
-                            let right_dead = hi <= c + df;
-                            if left_dead && right_dead {
-                                state.live[s] &= !(1u128 << b);
-                                state.polys[s][b] = Poly::EMPTY;
-                                any_changed = true;
-                                next_dirty[s] = true;
-                                if state.live[s] == 0 {
-                                    return;
-                                }
-                            } else if left_dead {
-                                let thr = (c + df - m_coord) as i128;
-                                let next = if is_vertical {
-                                    poly.clip_halfplane(1, 0, thr, false)
-                                } else {
-                                    poly.clip_halfplane(0, 1, thr, false)
-                                };
-                                if next != poly {
-                                    if next.is_empty() {
-                                        state.live[s] &= !(1u128 << b);
-                                        state.polys[s][b] = Poly::EMPTY;
-                                        if state.live[s] == 0 {
+                            let slack = board_len - (total - sc.contribs[s]);
+                            let base_s = s * k;
+                            let ws = state.live[s].words64();
+                            for wi in 0..n_words {
+                                let mut bits = ws[wi];
+                                let base_b = wi << 6;
+                                while bits != 0 {
+                                    let b = base_b + bits.trailing_zeros() as usize;
+                                    bits &= bits - 1;
+                                    let Some(df) = g.forbidden_slab_radius(b, slack) else {
+                                        continue;
+                                    };
+                                    let poly = state.polys[base_s + b];
+                                    let (x0, x1, y0, y1) = poly.bbox();
+                                    let (lo, hi) = if is_vertical {
+                                        (m_coord + x0 as i64, m_coord + x1 as i64)
+                                    } else {
+                                        (m_coord + y0 as i64, m_coord + y1 as i64)
+                                    };
+                                    let left_dead = lo >= c - df;
+                                    let right_dead = hi <= c + df;
+                                    if left_dead && right_dead {
+                                        state.live[s].clear(b);
+                                        state.polys[base_s + b] = Poly::EMPTY;
+                                        state.bbox_dirty |= 1u64 << s;
+                                        state.news[s] = state.news[s].saturating_add(g.unit);
+                                        state.lines_dirty |= 1u64 << s;
+                                        line_changed = true;
+                                        if state.live[s].is_empty() {
+                                            if let Some(t0) = t_lines {
+                                                VP_LINES_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                                            }
                                             return;
                                         }
-                                    } else {
-                                        state.polys[s][b] = next;
-                                    }
-                                    any_changed = true;
-                                    next_dirty[s] = true;
-                                }
-                            } else if right_dead {
-                                let thr = -((c - df - m_coord) as i128);
-                                let next = if is_vertical {
-                                    poly.clip_halfplane(-1, 0, thr, false)
-                                } else {
-                                    poly.clip_halfplane(0, -1, thr, false)
-                                };
-                                if next != poly {
-                                    if next.is_empty() {
-                                        state.live[s] &= !(1u128 << b);
-                                        state.polys[s][b] = Poly::EMPTY;
-                                        if state.live[s] == 0 {
-                                            return;
+                                    } else if left_dead {
+                                        let thr = (c + df - m_coord) as i128;
+                                        let next = if is_vertical {
+                                            poly.clip_halfplane(1, 0, thr, false)
+                                        } else {
+                                            poly.clip_halfplane(0, 1, thr, false)
+                                        };
+                                        if next != poly {
+                                            let drop = poly.bbox_perim() - next.bbox_perim();
+                                            if next.is_empty() {
+                                                state.live[s].clear(b);
+                                                state.polys[base_s + b] = Poly::EMPTY;
+                                                state.news[s] = state.news[s].saturating_add(g.unit);
+                                                if state.live[s].is_empty() {
+                                                    if let Some(t0) = t_lines {
+                                                        VP_LINES_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                                                    }
+                                                    return;
+                                                }
+                                            } else {
+                                                state.polys[base_s + b] = next;
+                                                state.news[s] = state.news[s].saturating_add(drop.max(1));
+                                            }
+                                            state.bbox_dirty |= 1u64 << s;
+                                            state.lines_dirty |= 1u64 << s;
+                                            line_changed = true;
                                         }
-                                    } else {
-                                        state.polys[s][b] = next;
+                                    } else if right_dead {
+                                        let thr = -((c - df - m_coord) as i128);
+                                        let next = if is_vertical {
+                                            poly.clip_halfplane(-1, 0, thr, false)
+                                        } else {
+                                            poly.clip_halfplane(0, -1, thr, false)
+                                        };
+                                        if next != poly {
+                                            let drop = poly.bbox_perim() - next.bbox_perim();
+                                            if next.is_empty() {
+                                                state.live[s].clear(b);
+                                                state.polys[base_s + b] = Poly::EMPTY;
+                                                state.news[s] = state.news[s].saturating_add(g.unit);
+                                                if state.live[s].is_empty() {
+                                                    if let Some(t0) = t_lines {
+                                                        VP_LINES_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                                                    }
+                                                    return;
+                                                }
+                                            } else {
+                                                state.polys[base_s + b] = next;
+                                                state.news[s] = state.news[s].saturating_add(drop.max(1));
+                                            }
+                                            state.bbox_dirty |= 1u64 << s;
+                                            state.lines_dirty |= 1u64 << s;
+                                            line_changed = true;
+                                        }
                                     }
-                                    any_changed = true;
-                                    next_dirty[s] = true;
                                 }
                             }
                         }
                     }
                 }
             }
+            if let Some(t0) = t_lines {
+                VP_LINES_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            }
+            if best_s1.is_none() && line_changed && steps < max_steps {
+                continue;
+            }
         }
 
-        if !any_changed {
+        let Some(s1) = best_s1 else {
+            break;
+        };
+        if steps >= max_steps {
             break;
         }
-        dirty = next_dirty;
+        steps += 1;
+        if prof {
+            VP_ROUNDS.fetch_add(1, Ordering::Relaxed);
+        }
+        state.news[s1] = 0;
+
+        let Some(s1_box) = state.get_bbox(s1) else {
+            return;
+        };
+        build_sender_raw(state, s1, g, sc, prof);
+
+        for &(s2, best_j) in &neighbors[s1] {
+            if receive_pair_raw(
+                state,
+                coords,
+                g,
+                sc,
+                s1,
+                s1_box,
+                s2,
+                best_j,
+                use_tol,
+                prof,
+            ) {
+                return;
+            }
+        }
     }
 }
 
@@ -1384,23 +2322,24 @@ fn apply_branch_independent(
     if sq >= state.live.len() {
         return Err(format!("branch sq={sq} out of range"));
     }
+    let k = state.k;
+    let base = sq * k;
+    state.bbox_dirty |= 1u64 << sq;
     if kind == 0 {
-        let t = thresh.clamp(0, 128) as u32;
-        let mask = if t == 0 {
-            0u128
-        } else if t >= 128 {
-            u128::MAX
-        } else {
-            (1u128 << t) - 1
-        };
+        let t = thresh.clamp(0, k as i64) as usize;
+        let mask = AngleMask::mask_below(t);
         let keep = if is_left { mask } else { !mask };
-        let dead = state.live[sq] & !keep;
+        let dead = state.live[sq].and_not(keep);
         state.live[sq] &= keep;
-        let mut dm = dead;
-        while dm != 0 {
-            let b = dm.trailing_zeros() as usize;
-            dm &= dm - 1;
-            state.polys[sq][b] = Poly::EMPTY;
+        let ws = dead.words64();
+        for wi in 0..state.n_words {
+            let mut bits = ws[wi];
+            let base_b = wi << 6;
+            while bits != 0 {
+                let b = base_b + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                state.polys[base + b] = Poly::EMPTY;
+            }
         }
         return Ok(());
     }
@@ -1416,16 +2355,20 @@ fn apply_branch_independent(
     } else {
         (a, b_coef, thresh as i128)
     };
-    let mut m = state.live[sq];
-    while m != 0 {
-        let b = m.trailing_zeros() as usize;
-        m &= m - 1;
-        let next = state.polys[sq][b].clip_halfplane(ha, hb, hc, true);
-        if next.is_empty() {
-            state.live[sq] &= !(1u128 << b);
-            state.polys[sq][b] = Poly::EMPTY;
-        } else {
-            state.polys[sq][b] = next;
+    let ws = state.live[sq].words64();
+    for wi in 0..state.n_words {
+        let mut bits = ws[wi];
+        let base_b = wi << 6;
+        while bits != 0 {
+            let b = base_b + bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let next = state.polys[base + b].clip_halfplane(ha, hb, hc, true);
+            if next.is_empty() {
+                state.live[sq].clear(b);
+                state.polys[base + b] = Poly::EMPTY;
+            } else {
+                state.polys[base + b] = next;
+            }
         }
     }
     Ok(())
@@ -1434,7 +2377,7 @@ fn apply_branch_independent(
 fn verify_core_independent(
     core: &CoreCert,
     all_marks: &[[i64; 2]],
-    base_domains: &[(u128, Vec<Poly>)],
+    base_domains: &BaseMarkDomains,
     g: &VerifierGeom,
 ) -> Result<(usize, usize), String> {
     let m = all_marks.len();
@@ -1443,103 +2386,191 @@ fn verify_core_independent(
         return Err(format!("core {} has empty mark list", core.id));
     }
     let mut seen = HashSet::new();
+    let mut occ_mask = 0u64;
     for &mi in &core.marks {
         if mi >= m || !seen.insert(mi) {
             return Err(format!("core {} has invalid/duplicate mark {mi}", core.id));
         }
+        occ_mask |= 1u64 << mi;
     }
 
     let coords: Vec<[i64; 2]> = core.marks.iter().map(|&mi| all_marks[mi]).collect();
-    let pair_dist = 3 * g.unit;
-    let c3_dist = 2 * g.unit;
-    let mut neighbors = vec![Vec::new(); nc];
+    // Exact geometric non-overlap radius: two unit squares owning m_i and m_j can only intersect if
+    // d_2(m_i, m_j) <= (2*R + U) * sqrt(2) <=> dx^2 + dy^2 <= 2 * (2*R + U)^2.
+    let reach_sum = (2 * g.own_radius + g.unit) as i128;
+    let pair_dist_sq = 2 * reach_sum * reach_sum;
+    let nr = 4 * g.k;
+    let mut neighbors: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nc];
     for i in 0..nc {
         for j in 0..nc {
-            if i != j
-                && (coords[j][0] - coords[i][0]).abs() <= pair_dist
-                && (coords[j][1] - coords[i][1]).abs() <= pair_dist
-            {
-                neighbors[i].push(j);
+            if i != j {
+                let dmx = (coords[j][0] - coords[i][0]) as i128;
+                let dmy = (coords[j][1] - coords[i][1]) as i128;
+                if dmx * dmx + dmy * dmy > pair_dist_sq {
+                    continue;
+                }
+                let mut best_r = 0usize;
+                let mut best_dot: i128 = -1;
+                let mut best_len: i128 = 1;
+                for r in 0..nr {
+                    let dot = dmx * (g.ray_x[r] as i128) + dmy * (g.ray_y[r] as i128);
+                    if dot > 0 {
+                        let rl = g.ray_l[r] as i128;
+                        if best_dot < 0 || dot * best_len > best_dot * rl {
+                            best_dot = dot;
+                            best_len = rl;
+                            best_r = r;
+                        }
+                    }
+                }
+                neighbors[i].push((j, best_r));
             }
         }
     }
     let (h_lines, v_lines) = canonical_lines_independent(&coords, g.unit, g.half_board);
-
-    let mut state = VerifierState {
-        live: core.marks.iter().map(|&mi| base_domains[mi].0).collect(),
-        polys: core
-            .marks
+    let build_near = |lines: &[i64], is_x: bool| -> Vec<u64> {
+        lines
             .iter()
-            .map(|&mi| base_domains[mi].1.clone())
-            .collect(),
+            .map(|&c| {
+                let mut mask = 0u64;
+                for s in 0..nc {
+                    let mc = if is_x { coords[s][0] } else { coords[s][1] };
+                    if (mc - c).abs() <= g.max_reach_plus_u {
+                        mask |= 1u64 << s;
+                    }
+                }
+                mask
+            })
+            .collect()
     };
+    let h_near = build_near(&h_lines, false);
+    let v_near = build_near(&v_lines, true);
 
-    // Apply C3 (occupied mark exclusion for all other marks in this core).
-    for s in 0..nc {
-        let [mx, my] = coords[s];
-        let mut live = state.live[s];
-        while live != 0 {
-            let b = live.trailing_zeros() as usize;
-            live &= live - 1;
-            let rays = g.incident_rays(b);
-            let mut p = state.polys[s][b];
-            for &t in &neighbors[s] {
-                let dx = mx - coords[t][0];
-                let dy = my - coords[t][1];
-                if dx.abs() > c3_dist || dy.abs() > c3_dist {
-                    continue;
-                }
-                let mut hps = [(0i64, 0i64, 0i128); 8];
-                for (idx, &j) in rays.iter().enumerate() {
-                    let d_dot =
-                        (dx as i128) * (g.ray_x[j] as i128) + (dy as i128) * (g.ray_y[j] as i128);
-                    hps[idx] = (
-                        g.ray_x[j],
-                        g.ray_y[j],
-                        (g.half_width[b][j] as i128) - d_dot,
-                    );
-                }
-                p = p.clip_union(&hps);
-                if p.is_empty() {
-                    break;
-                }
-            }
-            if p.is_empty() {
-                state.live[s] &= !(1u128 << b);
-                state.polys[s][b] = Poly::EMPTY;
-            } else {
-                state.polys[s][b] = p;
-            }
+    let k = g.k;
+    let mut live = Vec::with_capacity(nc);
+    let mut polys = vec![Poly::EMPTY; nc * k];
+    for (s, &mi) in core.marks.iter().enumerate() {
+        let nbr_m = base_domains.c3_nbr_mask[mi];
+        let dst = &mut polys[s * k..(s + 1) * k];
+        if (nbr_m & !occ_mask) == 0 {
+            live.push(base_domains.c3_all_live[mi]);
+            dst.copy_from_slice(&base_domains.c3_all_polys[mi]);
+        } else {
+            let mut l = base_domains.live[mi];
+            dst.copy_from_slice(&base_domains.polys[mi]);
+            apply_c3_raw(mi, all_marks, nbr_m & occ_mask, g, &mut l, dst);
+            live.push(l);
         }
     }
 
+    let all_sq_mask = if nc >= 64 { u64::MAX } else { (1u64 << nc) - 1 };
+    let init_news = g.unit.saturating_mul(k as i64).max(1_000_000_000);
+    let mut state = VerifierState {
+        k,
+        n_words: g.n_words,
+        live,
+        polys,
+        bboxes: vec![[0; 4]; nc],
+        bbox_dirty: all_sq_mask,
+        news: [init_news; 64],
+        lines_dirty: all_sq_mask,
+    };
+    for s in 0..nc {
+        state.refresh_bbox(s);
+    }
+
+    let mut scratch = VerifyScratch::new(4 * k);
+    let mut state_pool: Vec<VerifierState> = Vec::new();
+
+    #[allow(clippy::too_many_arguments)]
     fn replay(
         node: &ProofNode,
         state: &mut VerifierState,
+        pool: &mut Vec<VerifierState>,
         coords: &[[i64; 2]],
-        neighbors: &[Vec<usize>],
+        neighbors: &[Vec<(usize, usize)>],
         h_lines: &[i64],
+        h_near: &[u64],
         v_lines: &[i64],
+        v_near: &[u64],
         g: &VerifierGeom,
+        sc: &mut VerifyScratch,
         core_id: usize,
         depth: usize,
         dirty_sq: Option<usize>,
     ) -> Result<(usize, usize), String> {
-        propagate_strict_raw(state, coords, neighbors, h_lines, v_lines, g, dirty_sq, 1000, 48);
+        let sub_leaves = node.count_leaves();
+        let (init_steps, init_min_drop) = match node {
+            ProofNode::Leaf { .. } => (coords.len() * 6, 8_000),
+            ProofNode::Branch { .. } => {
+                if depth == 0 {
+                    (coords.len() * 2, 25_000)
+                } else if sub_leaves <= 3 {
+                    (16, 30_000)
+                } else {
+                    (32, 25_000)
+                }
+            }
+        };
+        propagate_strict_raw(
+            state,
+            coords,
+            neighbors,
+            h_lines,
+            h_near,
+            v_lines,
+            v_near,
+            g,
+            sc,
+            dirty_sq,
+            false,
+            init_min_drop,
+            init_steps,
+            true,
+        );
         match node {
             ProofNode::Leaf { reason } => match *reason {
                 LeafReason::EmptyDomain { sq } => {
                     if sq >= state.live.len() {
                         return Err(format!("core {core_id}: EmptyDomain sq={sq} out of range"));
                     }
-                    // If the fast 48-round / 1000-tick pass stopped just short of fixpoint, run
-                    // full 1-tick raw-ray fixpoint polish (still 100% raw 512-ray exact!) before failing.
-                    if state.live[sq] != 0 && !state.live.iter().any(|&m| m == 0) {
-                        propagate_strict_raw(state, coords, neighbors, h_lines, v_lines, g, None, 1, 128);
+                    if !state.live[sq].is_empty() && !state.live.iter().any(|m| m.is_empty()) {
+                        propagate_strict_raw(
+                            state,
+                            coords,
+                            neighbors,
+                            h_lines,
+                            h_near,
+                            v_lines,
+                            v_near,
+                            g,
+                            sc,
+                            None,
+                            true,
+                            500,
+                            coords.len() * 24,
+                            true,
+                        );
                     }
-                    // Note: propagate_strict_raw halts early as soon as ANY square becomes empty.
-                    // Accept if either the hinted `sq` or any other square in the core has 0 live bins.
-                    if state.live[sq] != 0 && !state.live.iter().any(|&m| m == 0) {
+                    if !state.live[sq].is_empty() && !state.live.iter().any(|m| m.is_empty()) {
+                        propagate_strict_raw(
+                            state,
+                            coords,
+                            neighbors,
+                            h_lines,
+                            h_near,
+                            v_lines,
+                            v_near,
+                            g,
+                            sc,
+                            None,
+                            true,
+                            1,
+                            coords.len() * 96,
+                            false,
+                        );
+                    }
+                    if !state.live[sq].is_empty() && !state.live.iter().any(|m| m.is_empty()) {
                         return Err(format!(
                             "core {core_id} depth {depth}: EmptyDomain({sq}) FAILED ({} live bins remain!)",
                             state.live[sq].count_ones()
@@ -1548,10 +2579,44 @@ fn verify_core_independent(
                     Ok((1, depth))
                 }
                 LeafReason::LineCutH { c } => {
-                    let (mut total, _) = chord_sum_on_line(state, coords, g, false, c);
+                    let mut total = chord_sum_on_line_full(state, coords, g, false, c);
                     if total <= 2 * g.half_board {
-                        propagate_strict_raw(state, coords, neighbors, h_lines, v_lines, g, None, 1, 128);
-                        total = chord_sum_on_line(state, coords, g, false, c).0;
+                        propagate_strict_raw(
+                            state,
+                            coords,
+                            neighbors,
+                            h_lines,
+                            h_near,
+                            v_lines,
+                            v_near,
+                            g,
+                            sc,
+                            None,
+                            true,
+                            500,
+                            coords.len() * 24,
+                            true,
+                        );
+                        total = chord_sum_on_line_full(state, coords, g, false, c);
+                    }
+                    if total <= 2 * g.half_board {
+                        propagate_strict_raw(
+                            state,
+                            coords,
+                            neighbors,
+                            h_lines,
+                            h_near,
+                            v_lines,
+                            v_near,
+                            g,
+                            sc,
+                            None,
+                            true,
+                            1,
+                            coords.len() * 96,
+                            false,
+                        );
+                        total = chord_sum_on_line_full(state, coords, g, false, c);
                     }
                     if total <= 2 * g.half_board {
                         return Err(format!(
@@ -1562,10 +2627,44 @@ fn verify_core_independent(
                     Ok((1, depth))
                 }
                 LeafReason::LineCutV { c } => {
-                    let (mut total, _) = chord_sum_on_line(state, coords, g, true, c);
+                    let mut total = chord_sum_on_line_full(state, coords, g, true, c);
                     if total <= 2 * g.half_board {
-                        propagate_strict_raw(state, coords, neighbors, h_lines, v_lines, g, None, 1, 128);
-                        total = chord_sum_on_line(state, coords, g, true, c).0;
+                        propagate_strict_raw(
+                            state,
+                            coords,
+                            neighbors,
+                            h_lines,
+                            h_near,
+                            v_lines,
+                            v_near,
+                            g,
+                            sc,
+                            None,
+                            true,
+                            500,
+                            coords.len() * 24,
+                            true,
+                        );
+                        total = chord_sum_on_line_full(state, coords, g, true, c);
+                    }
+                    if total <= 2 * g.half_board {
+                        propagate_strict_raw(
+                            state,
+                            coords,
+                            neighbors,
+                            h_lines,
+                            h_near,
+                            v_lines,
+                            v_near,
+                            g,
+                            sc,
+                            None,
+                            true,
+                            1,
+                            coords.len() * 96,
+                            false,
+                        );
+                        total = chord_sum_on_line_full(state, coords, g, true, c);
                     }
                     if total <= 2 * g.half_board {
                         return Err(format!(
@@ -1583,31 +2682,50 @@ fn verify_core_independent(
                 left,
                 right,
             } => {
-                let mut left_st = state.clone();
-                apply_branch_independent(&mut left_st, *sq, *kind, *thresh, true)?;
+                // Save right-branch snapshot into reusable pool slot (zero malloc/mmap!),
+                // recurse on left in-place in `state`, then restore for right!
+                let mut saved = if let Some(mut buf) = pool.pop() {
+                    buf.copy_from(state);
+                    buf
+                } else {
+                    state.clone()
+                };
+
+                apply_branch_independent(state, *sq, *kind, *thresh, true)?;
                 let (l_leaves, l_depth) = replay(
                     left,
-                    &mut left_st,
+                    state,
+                    pool,
                     coords,
                     neighbors,
                     h_lines,
+                    h_near,
                     v_lines,
+                    v_near,
                     g,
+                    sc,
                     core_id,
                     depth + 1,
                     Some(*sq),
                 )?;
 
-                let mut right_st = state.clone();
-                apply_branch_independent(&mut right_st, *sq, *kind, *thresh, false)?;
+                // Swap saved pre-branch state back into `state` and recycle the old buffer!
+                std::mem::swap(state, &mut saved);
+                pool.push(saved);
+
+                apply_branch_independent(state, *sq, *kind, *thresh, false)?;
                 let (r_leaves, r_depth) = replay(
                     right,
-                    &mut right_st,
+                    state,
+                    pool,
                     coords,
                     neighbors,
                     h_lines,
+                    h_near,
                     v_lines,
+                    v_near,
                     g,
+                    sc,
                     core_id,
                     depth + 1,
                     Some(*sq),
@@ -1621,11 +2739,15 @@ fn verify_core_independent(
     replay(
         &core.tree,
         &mut state,
+        &mut state_pool,
         &coords,
         &neighbors,
         &h_lines,
+        &h_near,
         &v_lines,
+        &v_near,
         g,
+        &mut scratch,
         core.id,
         0,
         None,
@@ -1641,12 +2763,52 @@ pub fn verify_single_core(
     half_board: i64,
     own_radius: i64,
 ) -> Result<(usize, usize), String> {
+    let t_b = Instant::now();
     let vgeom = VerifierGeom::build(angle_bins, unit, half_board, own_radius)?;
-    let base_domains: Vec<(u128, Vec<Poly>)> = (0..all_marks.len())
-        .into_par_iter()
-        .map(|mi| init_mark_c1_c2_c4_raw(mi, all_marks, &vgeom))
+    let base_domains = BaseMarkDomains::build(all_marks, &vgeom)?;
+    if prof_enabled() {
+        eprintln!("[vprof] geom+base_domains: {:.2}s", t_b.elapsed().as_secs_f64());
+    }
+    let res = verify_core_independent(core, all_marks, &base_domains, &vgeom);
+    dump_verify_prof("single_core");
+    res
+}
+
+/// Independently verify a batch of Part 3 cores (e.g. from a stratified probe) in parallel with LPT scheduling.
+pub fn verify_cores_batch(
+    cores: &[CoreCert],
+    all_marks: &[[i64; 2]],
+    angle_bins: &AngleBinSpec,
+    unit: i64,
+    half_board: i64,
+    own_radius: i64,
+) -> Result<(usize, usize, f64), String> {
+    let t0 = Instant::now();
+    let vgeom = VerifierGeom::build(angle_bins, unit, half_board, own_radius)?;
+    let base_domains = BaseMarkDomains::build(all_marks, &vgeom)?;
+
+    // LPT scheduling: verify largest proof trees first to eliminate tail thread stragglers.
+    let mut order: Vec<(usize, usize)> = cores
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.tree.count_leaves(), i))
         .collect();
-    verify_core_independent(core, all_marks, &base_domains, &vgeom)
+    order.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+
+    let core_results: Vec<Result<(usize, usize), String>> = order
+        .into_par_iter()
+        .map(|(_, idx)| verify_core_independent(&cores[idx], all_marks, &base_domains, &vgeom))
+        .collect();
+
+    let mut total_leaves = 0usize;
+    let mut max_depth = 0usize;
+    for res in core_results {
+        let (leaves, depth) = res?;
+        total_leaves += leaves;
+        max_depth = max_depth.max(depth);
+    }
+    dump_verify_prof("batch");
+    Ok((total_leaves, max_depth, t0.elapsed().as_secs_f64()))
 }
 
 /// Run complete independent exact verification of Parts 1, 2, and 3.
@@ -1663,34 +2825,15 @@ pub fn verify_certificate(cert: &Certificate) -> Result<VerifyReport, String> {
     let (part2_subsets, part2_orbits) = verify_part2_independent(cert)?;
     let part2_secs = t2.elapsed().as_secs_f64();
 
-    // Part 3
-    let t3 = Instant::now();
-    let vgeom = VerifierGeom::build(
+    // Part 3 (LPT parallel raw-ray verification)
+    let (part3_leaves, part3_max_depth, part3_secs) = verify_cores_batch(
+        &cert.part3.cores,
+        &cert.marks,
         &cert.angle_bins,
         cert.unit,
         cert.half_board,
         cert.own_radius,
     )?;
-    let base_domains: Vec<(u128, Vec<Poly>)> = (0..cert.marks.len())
-        .into_par_iter()
-        .map(|mi| init_mark_c1_c2_c4_raw(mi, &cert.marks, &vgeom))
-        .collect();
-
-    let core_results: Vec<Result<(usize, usize), String>> = cert
-        .part3
-        .cores
-        .par_iter()
-        .map(|core| verify_core_independent(core, &cert.marks, &base_domains, &vgeom))
-        .collect();
-
-    let mut part3_leaves = 0usize;
-    let mut part3_max_depth = 0usize;
-    for res in core_results {
-        let (leaves, depth) = res?;
-        part3_leaves += leaves;
-        part3_max_depth = part3_max_depth.max(depth);
-    }
-    let part3_secs = t3.elapsed().as_secs_f64();
 
     Ok(VerifyReport {
         part1_intervals,
