@@ -515,6 +515,16 @@ Every theorem below must report only standard Lean 4 axioms
 #print axioms Graphs.Conway99.conway99_triangle_edge_c4_double_count
 #print axioms Graphs.Conway99.conway99_triangle_shell_per_triangle_cut
 #print axioms Graphs.Conway99.conway99_prism_g8915_pareto_cut
+#print axioms Graphs.Conway99.conway99_tshell_3reg_and_component_arms
+#print axioms Graphs.Conway99.conway99_tshell_mminus_mplus_sos_psd
+#print axioms Graphs.Conway99.conway99_tshell_nullvectors_and_arm_balance
+#print axioms Graphs.Conway99.conway99_tshell_component_balance
+#print axioms Graphs.Conway99.conway99_tshell_connectedComponent_balance
+#print axioms Graphs.Conway99.conway99_mask2_iso_iff_orbMin_eq_two
+#print axioms Graphs.Conway99.conway99_g8915_outer_c4_hit_and_mask2_cut
+#print axioms Graphs.Conway99.conway99_tshell_z_cross_edge_coupling
+#print axioms Graphs.Conway99.conway99_tshell_z_coupled_per_triangle_dual
+#print axioms Graphs.Conway99.conway99_g8915_le_337_of_no_l23
 
 -- Steiner PG(3, q)
 #print axioms Graphs.Steiner.steiner_moore_q_eq_2_or_7
