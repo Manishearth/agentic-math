@@ -42,6 +42,10 @@ import Graphs.Conway99.DCSoundness
 import Graphs.Conway99.P2ForestRank
 import Graphs.Conway99.P3RecSpecV0
 import Graphs.Conway99.G860Prof3
+import Graphs.Conway99.CoreProfileEngine
+import Graphs.Conway99.SubsetEdgeBounds
+import Graphs.Conway99.W36H8Refutations
+import Graphs.Conway99.W36J9Refutations
 import Graphs.Conway99.PrismPhase
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
