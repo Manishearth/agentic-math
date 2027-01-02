@@ -52,6 +52,9 @@ import Graphs.Conway99.W37E14J9Refutations
 import Graphs.Conway99.W37E15J9RefutationsA
 import Graphs.Conway99.W37E15J9RefutationsB
 import Graphs.Conway99.PrismPhase
+import Graphs.Conway99.P2IndexSharingZeroCross
+import Graphs.Conway99.P2RCycleMMinusKernel
+import Graphs.Conway99.Case1DisjointK2Kernel
 import Graphs.Steiner.Spectral
 import Graphs.Steiner.Deficiency
 import Graphs.Steiner.PG3qClosure
